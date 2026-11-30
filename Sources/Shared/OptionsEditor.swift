@@ -20,8 +20,8 @@ struct OptionsEditor: View {
 
             Picker("页面", selection: $options.pageSet) {
                 Text("全部页").tag("all")
-                Text("奇数页").tag("odd")
-                Text("偶数页").tag("even")
+                Text("奇数页（正序）").tag("odd")
+                Text("偶数页（正序）").tag("even")
                 Text("奇数页（倒序）").tag("odd-reverse")
                 Text("偶数页（倒序）").tag("even-reverse")
             }
