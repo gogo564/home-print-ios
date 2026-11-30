@@ -9,6 +9,17 @@ struct PrintView: View {
     @AppStorage("password", store: SharedDefaults.store) private var password = ""
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
+    private let startMode: String
+    private let isRoot: Bool
+    private let showModePicker: Bool
+
+    init(startMode: String = "standard", isRoot: Bool = true, showModePicker: Bool = true) {
+        self.startMode = startMode
+        self.isRoot = isRoot
+        self.showModePicker = showModePicker
+        _mode = State(initialValue: startMode)
+    }
+
     struct SelectedFile: Identifiable {
         let id = UUID()
         let url: URL
@@ -40,31 +51,42 @@ struct PrintView: View {
     }
 
     var body: some View {
-        NavigationView {
-            Form {
-                Section {
-                    Picker("模式", selection: $mode) {
-                        Text("标准打印").tag("standard")
-                        Text("发票打印").tag("invoice")
+        if isRoot {
+            NavigationView { content }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        Form {
+                if showModePicker {
+                    Section {
+                        Picker("模式", selection: $mode) {
+                            Text("标准打印").tag("standard")
+                            Text("发票打印").tag("invoice")
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 filesSection
 
                 printerSection
-                Section {
-                    NavigationLink(destination: CertView()) {
-                        Label("证件照打印（按真实尺寸）", systemImage: "person.text.rectangle")
-                    }
-                    NavigationLink(destination: A3SplitView()) {
-                        Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
+                if showModePicker {
+                    Section {
+                        NavigationLink(destination: CertView()) {
+                            Label("证件照打印（按真实尺寸）", systemImage: "person.text.rectangle")
+                        }
+                        NavigationLink(destination: A3SplitView()) {
+                            Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
+                        }
                     }
                 }
                 OptionsEditor(options: $options)
                 actionSection
             }
-            .navigationTitle("云打印")
+            .navigationTitle(showModePicker ? "云打印" : (startMode == "invoice" ? "发票合并" : "文件打印"))
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("清空") {
@@ -102,7 +124,6 @@ struct PrintView: View {
             .onChange(of: inbox.pending.count) { _ in
                 consumeInbox()
             }
-        }
     }
 
     // MARK: - 文件区
