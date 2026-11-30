@@ -29,14 +29,6 @@ struct PrintView: View {
     @State private var message = ""
     @State private var isError = false
 
-    private var allowedTypes: [UTType] {
-        var types: [UTType] = [.pdf, .image, .plainText]
-        for ext in ["doc", "docx", "xls", "xlsx", "ppt", "pptx"] {
-            if let t = UTType(filenameExtension: ext) { types.append(t) }
-        }
-        return types
-    }
-
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
     }
@@ -81,12 +73,10 @@ struct PrintView: View {
                     .disabled(busy)
                 }
             }
-            .fileImporter(
-                isPresented: $showPicker,
-                allowedContentTypes: allowedTypes,
-                allowsMultipleSelection: true
-            ) { result in
-                handleImport(result)
+            .sheet(isPresented: $showPicker) {
+                DocumentPicker { urls in
+                    appendFiles(urls)
+                }
             }
             .sheet(isPresented: $showFrontPicker) {
                 PhotoPicker { image in frontImage = image }
@@ -106,7 +96,13 @@ struct PrintView: View {
                         }
                 }
             }
-            .onAppear { loadInfo() }
+            .onAppear {
+                guard cfg.isValid, !password.isEmpty else { return }
+                Task { @MainActor in
+                    try? await APIClient.ensureLogin(cfg)
+                    loadInfo()
+                }
+            }
         }
     }
 
@@ -273,25 +269,17 @@ struct PrintView: View {
         printerURI.split(separator: "/").last.map(String.init) ?? "打印机"
     }
 
-    private func handleImport(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            for url in urls {
-                let accessing = url.startAccessingSecurityScopedResource()
-                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("pick_\(UUID().uuidString.prefix(8))_\(url.lastPathComponent)")
-                try? FileManager.default.removeItem(at: dest)
-                if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
-                    files.append(SelectedFile(url: dest))
-                }
+    private func appendFiles(_ urls: [URL]) {
+        for url in urls {
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pick_\(UUID().uuidString.prefix(8))_\(url.lastPathComponent)")
+            try? FileManager.default.removeItem(at: dest)
+            if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
+                files.append(SelectedFile(url: dest))
             }
-            message = ""
-            isError = false
-        case .failure:
-            message = "选择文件失败"
-            isError = true
         }
+        message = ""
+        isError = false
     }
 
     private func loadInfo() {
