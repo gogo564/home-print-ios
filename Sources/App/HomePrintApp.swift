@@ -2,6 +2,10 @@ import SwiftUI
 
 @main
 struct HomePrintApp: App {
+    init() {
+        HTTPCookieStorage.shared.cookieAcceptPolicy = .always
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
