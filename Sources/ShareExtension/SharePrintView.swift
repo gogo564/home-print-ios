@@ -5,8 +5,9 @@ struct SharePrintView: View {
     var onClose: () -> Void
 
     @AppStorage("server") private var server = ""
-    @AppStorage("token") private var token = ""
-    @AppStorage("printer") private var printer = "M1213nf"
+    @AppStorage("username") private var username = "admin"
+    @AppStorage("password") private var password = ""
+    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @State private var options = PrintOptions()
     @State private var busy = false
@@ -22,15 +23,16 @@ struct SharePrintView: View {
                         .truncationMode(.middle)
                 }
 
-                if server.isEmpty || token.isEmpty {
-                    Section(header: Text("首次使用：填写服务器")) {
-                        TextField("地址，如 192.168.1.85:8090", text: $server)
+                if server.isEmpty || password.isEmpty {
+                    Section(header: Text("首次使用：填写 1180 登录信息")) {
+                        TextField("地址，如 192.168.1.85:1180", text: $server)
                             .keyboardType(.URL)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
-                        TextField("访问令牌", text: $token)
+                        TextField("用户名", text: $username)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
+                        SecureField("密码", text: $password)
                     }
                 }
 
@@ -44,7 +46,7 @@ struct SharePrintView: View {
                             Spacer()
                         }
                     }
-                    .disabled(busy || server.isEmpty || token.isEmpty)
+                    .disabled(busy || server.isEmpty || password.isEmpty)
 
                     if !message.isEmpty {
                         Text(message)
@@ -66,15 +68,14 @@ struct SharePrintView: View {
         busy = true
         message = ""
         isError = false
-        let cfg = ServerConfig(baseURL: server, token: token, printer: printer)
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
         let opts = options
         Task { @MainActor in
             do {
-                let r = try await APIClient.print(cfg: cfg, fileURL: fileURL, options: opts)
-                var text = "已提交 \(r.job ?? "")"
-                if let kept = r.kept, !kept.isEmpty {
-                    text += "，实际页 \(kept.map(String.init).joined(separator: ","))"
-                }
+                let r = try await APIClient.print(cfg, fileURL: fileURL, options: opts)
+                var text = "已提交"
+                if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
+                if let pages = r.pages { text += "，共 \(pages) 页" }
                 message = text
                 isError = false
             } catch {
