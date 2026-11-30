@@ -42,6 +42,7 @@ struct CertView: View {
     @State private var previewItem: PreviewItem?
     @State private var previewImage: UIImage?
     @State private var note = ""
+    @State private var autoCrop = true
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
@@ -109,6 +110,11 @@ struct CertView: View {
                         Spacer()
                     }
                 }
+
+                Toggle("自动裁边校正", isOn: $autoCrop)
+                    .onChange(of: autoCrop) { _ in
+                        note = autoCrop ? "" : "已关闭自动裁边，使用原图"
+                    }
 
                 if template.needsBack {
                     HStack(alignment: .top, spacing: 12) {
@@ -226,11 +232,15 @@ struct CertView: View {
 
     private func applyPicked(_ images: [UIImage]) {
         guard !images.isEmpty else { return }
-        note = "正在识别证件边缘…"
+        note = autoCrop ? "正在识别证件边缘…" : ""
         let needsBack = template.needsBack
+        let ratio = max(sizeMM.width, sizeMM.height) / max(min(sizeMM.width, sizeMM.height), 1)
+        let useCrop = autoCrop
         DispatchQueue.global(qos: .userInitiated).async {
             var results: [(UIImage, Bool)] = []
-            for img in images { results.append(CertImage.prepare(img)) }
+            for img in images {
+                results.append(useCrop ? CertImage.prepare(img, expectedRatio: ratio) : (CertImage.normalizedForUse(img), false))
+            }
             DispatchQueue.main.async {
                 if needsBack {
                     front = results.first?.0
@@ -239,7 +249,7 @@ struct CertView: View {
                     front = results.first?.0
                 }
                 let missed = results.contains { !$0.1 }
-                note = missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正"
+                note = useCrop ? (missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正") : "已关闭自动裁边，使用原图"
                 refreshPreview()
             }
         }
@@ -416,10 +426,14 @@ enum CertLayout {
 enum CertImage {
     private static let ciContext = CIContext()
 
-    static func prepare(_ image: UIImage) -> (UIImage, Bool) {
+    static func prepare(_ image: UIImage, expectedRatio: CGFloat) -> (UIImage, Bool) {
         let base = normalized(image)
-        if let corrected = detectAndCorrect(base) { return (corrected, true) }
+        if let corrected = detectAndCorrect(base, expectedRatio: expectedRatio) { return (corrected, true) }
         return (base, false)
+    }
+
+    static func normalizedForUse(_ image: UIImage) -> UIImage {
+        normalized(image)
     }
 
     static func rotated(_ image: UIImage) -> UIImage {
@@ -446,18 +460,22 @@ enum CertImage {
         }
     }
 
-    private static func detectAndCorrect(_ image: UIImage) -> UIImage? {
+    private static func detectAndCorrect(_ image: UIImage, expectedRatio: CGFloat) -> UIImage? {
         guard let cg = image.cgImage else { return nil }
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 1
-        request.minimumConfidence = 0.5
+        request.minimumConfidence = 0.6
         request.minimumAspectRatio = 0.5
         request.maximumAspectRatio = 1.0
         request.quadratureTolerance = 40
-        request.minimumSize = 0.1
+        request.minimumSize = 0.15
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         try? handler.perform([request])
         guard let obs = request.results?.first else { return nil }
+        // 面积校验：检测框太小说明识别到的是证件内部的图案（例如国徽），弃用
+        let box = obs.boundingBox
+        let boxArea = box.width * box.height
+        guard boxArea >= 0.25 else { return nil }
         let ci = CIImage(cgImage: cg)
         let w = ci.extent.width
         let h = ci.extent.height
@@ -471,6 +489,12 @@ enum CertImage {
         filter.bottomRight = p(obs.bottomRight)
         guard let output = filter.outputImage,
               let outCG = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        // 长宽比校验：校正结果必须接近模板比例，否则视为误识别
+        let ow = output.extent.width
+        let oh = output.extent.height
+        guard ow > 1, oh > 1, expectedRatio > 1 else { return nil }
+        let ratio = max(ow, oh) / min(ow, oh)
+        guard abs(ratio - expectedRatio) / expectedRatio <= 0.3 else { return nil }
         return UIImage(cgImage: outCG, scale: image.scale, orientation: .up)
     }
 }
