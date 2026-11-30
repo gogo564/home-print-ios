@@ -20,6 +20,8 @@ struct A3SplitView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
+    @State private var previewItem: PreviewItem?
+    @State private var previewImage: UIImage?
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -100,6 +102,29 @@ struct A3SplitView: View {
 
             Section {
                 Button {
+                    previewItem = buildPDF().map { PreviewItem(data: $0) }
+                } label: {
+                    HStack {
+                        Image(systemName: "eye")
+                        Text("预览分割结果")
+                        Spacer()
+                    }
+                }
+                .disabled(!canPrint)
+
+                if let image = previewImage {
+                    Button {
+                        previewItem = buildPDF().map { PreviewItem(data: $0) }
+                    } label: {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 240)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+
+                Button {
                     startPrint()
                 } label: {
                     HStack {
@@ -121,8 +146,15 @@ struct A3SplitView: View {
         }
         .navigationTitle("A3 分割 A4")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: source) { _ in refreshPreview() }
+        .onChange(of: split) { _ in refreshPreview() }
+        .onChange(of: rows) { _ in refreshPreview() }
+        .onChange(of: cols) { _ in refreshPreview() }
         .sheet(isPresented: $showPhoto) {
-            PhotoPicker { picked in image = picked }
+            PhotoPicker { picked in
+                image = picked
+                refreshPreview()
+            }
         }
         .sheet(isPresented: $showDoc) {
             DocumentPicker { urls in
@@ -133,8 +165,52 @@ struct A3SplitView: View {
                 if (try? FileManager.default.copyItem(at: url, to: dest)) != nil {
                     pdfURL = dest
                     pdfPages = PDFDocument(url: dest)?.pageCount ?? 0
+                    refreshPreview()
                 }
             }
+        }
+        .sheet(item: $previewItem) { item in
+            NavigationView {
+                PreviewSheet(item: item)
+                    .navigationTitle("分割预览")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("完成") { previewItem = nil }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func buildPDF() -> Data? {
+        let g = grid
+        if source == "image", let img = image {
+            return A3Splitter.splitImage(img, rows: g.rows, cols: g.cols)
+        }
+        if source == "pdf", let url = pdfURL, let data = try? Data(contentsOf: url) {
+            return A3Splitter.splitPDF(data, rows: g.rows, cols: g.cols)
+        }
+        return nil
+    }
+
+    private func refreshPreview() {
+        guard let data = buildPDF(), let doc = PDFDocument(data: data), let page = doc.page(at: 0) else {
+            previewImage = nil
+            return
+        }
+        let bounds = page.bounds(for: .mediaBox)
+        let scale: CGFloat = 1.5
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        previewImage = UIGraphicsImageRenderer(size: size, format: format).image { c in
+            UIColor.white.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            let g = c.cgContext
+            g.translateBy(x: 0, y: size.height)
+            g.scaleBy(x: scale, y: -scale)
+            page.draw(with: .mediaBox, to: g)
         }
     }
 
@@ -149,14 +225,7 @@ struct A3SplitView: View {
     private func startPrint() {
         message = ""
         isError = false
-        let g = grid
-        var pdf: Data?
-        if source == "image", let img = image {
-            pdf = A3Splitter.splitImage(img, rows: g.rows, cols: g.cols)
-        } else if source == "pdf", let url = pdfURL, let data = try? Data(contentsOf: url) {
-            pdf = A3Splitter.splitPDF(data, rows: g.rows, cols: g.cols)
-        }
-        guard let data = pdf else {
+        guard let data = buildPDF() else {
             message = "生成失败，请检查文件"
             isError = true
             return
