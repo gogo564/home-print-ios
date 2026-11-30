@@ -7,6 +7,7 @@ struct HomePrintApp: App {
 
     init() {
         HTTPCookieStorage.shared.cookieAcceptPolicy = .always
+        SharedDefaults.migrateFromStandardIfNeeded()
     }
 
     var body: some Scene {

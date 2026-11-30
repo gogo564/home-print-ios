@@ -4,10 +4,10 @@ struct SharePrintView: View {
     let fileURL: URL
     var onClose: () -> Void
 
-    @AppStorage("server") private var server = "192.168.1.85:1180"
-    @AppStorage("username") private var username = "admin"
-    @AppStorage("password") private var password = ""
-    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
+    @AppStorage("server", store: SharedDefaults.store) private var server = "192.168.1.85:1180"
+    @AppStorage("username", store: SharedDefaults.store) private var username = "admin"
+    @AppStorage("password", store: SharedDefaults.store) private var password = ""
+    @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @State private var options = PrintOptions()
     @State private var busy = false
@@ -46,7 +46,7 @@ struct SharePrintView: View {
                 } header: {
                     Text("1180 服务")
                 } footer: {
-                    Text("分享扩展的登录信息与主 App 分开保存，首次使用需在此填写，账号密码与主 App 一致。")
+                    Text("与主 App 共用账号（App Group）；如未生效，请先打开一次主 App。")
                 }
 
                 OptionsEditor(options: $options)

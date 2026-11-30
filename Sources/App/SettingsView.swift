@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct SettingsView: View {
-    @AppStorage("server") private var server = ""
-    @AppStorage("username") private var username = "admin"
-    @AppStorage("password") private var password = ""
-    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
+    @AppStorage("server", store: SharedDefaults.store) private var server = ""
+    @AppStorage("username", store: SharedDefaults.store) private var username = "admin"
+    @AppStorage("password", store: SharedDefaults.store) private var password = ""
+    @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @State private var testing = false
     @State private var testMessage = ""
@@ -24,7 +24,9 @@ struct SettingsView: View {
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                     SecureField("密码", text: $password)
-                    Text("设置会自动保存在本机，下次打开自动登录；分享扩展的设置独立保存一次。")
+                    Text(SharedDefaults.isGroupAvailable
+                         ? "账号已与分享扩展共用（App Group），首次安装后打开一次本 App 即可。"
+                         : "当前未启用 App Group，分享扩展需单独填写账号。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                     Text("外网使用可填 gogo564.x3322.net:1180，需路由器转发")

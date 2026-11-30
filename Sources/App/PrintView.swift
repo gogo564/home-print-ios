@@ -3,10 +3,10 @@ import UniformTypeIdentifiers
 
 struct PrintView: View {
     @EnvironmentObject private var inbox: Inbox
-    @AppStorage("server") private var server = ""
-    @AppStorage("username") private var username = "admin"
-    @AppStorage("password") private var password = ""
-    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
+    @AppStorage("server", store: SharedDefaults.store) private var server = ""
+    @AppStorage("username", store: SharedDefaults.store) private var username = "admin"
+    @AppStorage("password", store: SharedDefaults.store) private var password = ""
+    @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
     struct SelectedFile: Identifiable {
         let id = UUID()

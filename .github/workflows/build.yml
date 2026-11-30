@@ -17,6 +17,12 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project HomePrint.xcodeproj -scheme HomePrint -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Sign with entitlements
+        run: |
+          APP=build/Build/Products/Release-iphoneos/HomePrint.app
+          codesign --force --sign - --timestamp=none --entitlements Sources/ShareExtension/ShareExtension.entitlements "$APP/PlugIns/ShareExtension.appex"
+          codesign --force --sign - --timestamp=none --entitlements Sources/App/HomePrint.entitlements "$APP"
+          codesign -d --entitlements - "$APP" 2>&1 | head -20
       - name: Package ipa
         run: |
           mkdir -p Payload
