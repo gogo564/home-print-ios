@@ -1,0 +1,7 @@
+name: diagmac
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: macos-latest
+    steps:
+      - run: uname -a && xcodebuild -version
