@@ -16,11 +16,6 @@ struct PrintView: View {
 
     @State private var mode = "standard"
     @State private var files: [SelectedFile] = []
-    @State private var frontImage: UIImage?
-    @State private var backImage: UIImage?
-    @State private var idPaper = "A4"
-    @State private var showFrontPicker = false
-    @State private var showBackPicker = false
     @State private var previewItem: PreviewItem?
 
     @State private var options = PrintOptions()
@@ -41,7 +36,6 @@ struct PrintView: View {
 
     private var canPrint: Bool {
         if busy || server.isEmpty || password.isEmpty { return false }
-        if mode == "id_card" { return frontImage != nil && backImage != nil }
         return !files.isEmpty
     }
 
@@ -52,16 +46,11 @@ struct PrintView: View {
                     Picker("模式", selection: $mode) {
                         Text("标准打印").tag("standard")
                         Text("发票打印").tag("invoice")
-                        Text("身份证打印").tag("id_card")
                     }
                     .pickerStyle(.segmented)
                 }
 
-                if mode == "id_card" {
-                    idCardSection
-                } else {
-                    filesSection
-                }
+                filesSection
 
                 printerSection
                 Section {
@@ -80,8 +69,6 @@ struct PrintView: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("清空") {
                         files.removeAll()
-                        frontImage = nil
-                        backImage = nil
                         message = ""
                     }
                     .disabled(busy)
@@ -91,12 +78,6 @@ struct PrintView: View {
                 DocumentPicker { urls in
                     appendFiles(urls)
                 }
-            }
-            .sheet(isPresented: $showFrontPicker) {
-                PhotoPicker { image in frontImage = image }
-            }
-            .sheet(isPresented: $showBackPicker) {
-                PhotoPicker { image in backImage = image }
             }
             .sheet(item: $previewItem) { item in
                 NavigationView {
@@ -149,41 +130,6 @@ struct PrintView: View {
                 }
             }
             .onDelete { files.remove(atOffsets: $0) }
-        }
-    }
-
-    private var idCardSection: some View {
-        Section(header: Text("身份证（正面 + 反面）")) {
-            HStack(spacing: 12) {
-                idSlot(title: "正面", image: frontImage) { showFrontPicker = true }
-                idSlot(title: "反面", image: backImage) { showBackPicker = true }
-            }
-            Picker("纸张", selection: $idPaper) {
-                Text("A4").tag("A4")
-                Text("A5").tag("A5")
-            }
-        }
-    }
-
-    private func idSlot(title: String, image: UIImage?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5]))
-                if let image = image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(4)
-                } else {
-                    VStack(spacing: 4) {
-                        Image(systemName: "person.crop.rectangle.badge.plus")
-                        Text(title).font(.caption)
-                    }
-                    .foregroundColor(.secondary)
-                }
-            }
-            .frame(height: 96)
         }
     }
 
@@ -273,7 +219,6 @@ struct PrintView: View {
     private var primaryTitle: String {
         switch mode {
         case "invoice": return "合并并打印"
-        case "id_card": return "合并并打印"
         default: return "开始打印"
         }
     }
@@ -347,8 +292,6 @@ struct PrintView: View {
         busy = true
         switch mode {
         case "invoice":
-            composeAndDo(printAfter: true)
-        case "id_card":
             composeAndDo(printAfter: true)
         default:
             printFiles()
@@ -459,40 +402,6 @@ struct PrintView: View {
     private func composeAndDo(printAfter: Bool) {
         let opts = options
         let modeValue = mode
-        let paper = idPaper
-
-        if modeValue == "id_card" {
-            guard let front = frontImage, let back = backImage,
-                  let pdf = IDCardComposer.pdf(front: front, back: back, paper: paper) else {
-                busy = false
-                message = "请先选择身份证正反面"
-                isError = true
-                return
-            }
-            var idOptions = opts
-            idOptions.paperSize = paper
-            Task { @MainActor in
-                if printAfter {
-                    progressText = "正在提交打印…"
-                    do {
-                        let r = try await APIClient.printPDF(cfg, data: pdf, filename: "身份证.pdf", options: idOptions)
-                        var text = "已提交"
-                        if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
-                        message = text
-                        isError = false
-                    } catch {
-                        message = error.localizedDescription
-                        isError = true
-                    }
-                    progressText = ""
-                    loadInfo()
-                } else {
-                    previewItem = PreviewItem(data: pdf)
-                }
-                busy = false
-            }
-            return
-        }
 
         let uploads: [APIClient.UploadFile] = files.compactMap { f in
             guard let data = try? Data(contentsOf: f.url) else { return nil }
