@@ -7,7 +7,6 @@ struct HomePrintApp: App {
 
     init() {
         HTTPCookieStorage.shared.cookieAcceptPolicy = .always
-        SharedDefaults.migrateFromStandardIfNeeded()
     }
 
     var body: some Scene {
@@ -54,7 +53,7 @@ struct ContentView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            PrintView()
+            HomeView()
                 .tabItem { Label("打印", systemImage: "printer") }
                 .tag(0)
             RecordsView()
