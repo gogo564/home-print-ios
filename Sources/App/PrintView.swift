@@ -64,6 +64,11 @@ struct PrintView: View {
                 }
 
                 printerSection
+                Section {
+                    NavigationLink(destination: A3SplitView()) {
+                        Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
+                    }
+                }
                 OptionsEditor(options: $options)
                 actionSection
             }
