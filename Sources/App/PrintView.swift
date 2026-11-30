@@ -362,39 +362,55 @@ struct PrintView: View {
         let opts = options
         let modeValue = mode
         let paper = idPaper
-        let uploads: [APIClient.UploadFile]
+
         if modeValue == "id_card" {
-            guard let front = frontImage?.jpegData(compressionQuality: 0.95),
-                  let back = backImage?.jpegData(compressionQuality: 0.95) else {
+            guard let front = frontImage, let back = backImage,
+                  let pdf = IDCardComposer.pdf(front: front, back: back, paper: paper) else {
                 busy = false
                 message = "请先选择身份证正反面"
                 isError = true
                 return
             }
-            uploads = [
-                APIClient.UploadFile(name: "front.jpg", mime: "image/jpeg", data: front),
-                APIClient.UploadFile(name: "back.jpg", mime: "image/jpeg", data: back)
-            ]
-        } else {
-            uploads = files.compactMap { f in
-                guard let data = try? Data(contentsOf: f.url) else { return nil }
-                return APIClient.UploadFile(name: f.url.lastPathComponent,
-                                            mime: APIClient.mimeType(for: f.url.pathExtension),
-                                            data: data)
+            var idOptions = opts
+            idOptions.paperSize = paper
+            Task { @MainActor in
+                if printAfter {
+                    progressText = "正在提交打印…"
+                    do {
+                        let r = try await APIClient.printPDF(cfg, data: pdf, filename: "身份证.pdf", options: idOptions)
+                        var text = "已提交"
+                        if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
+                        message = text
+                        isError = false
+                    } catch {
+                        message = error.localizedDescription
+                        isError = true
+                    }
+                    progressText = ""
+                    loadInfo()
+                } else {
+                    previewItem = PreviewItem(data: pdf)
+                }
+                busy = false
             }
+            return
         }
+
+        let uploads: [APIClient.UploadFile] = files.compactMap { f in
+            guard let data = try? Data(contentsOf: f.url) else { return nil }
+            return APIClient.UploadFile(name: f.url.lastPathComponent,
+                                        mime: APIClient.mimeType(for: f.url.pathExtension),
+                                        data: data)
+        }
+
         Task { @MainActor in
             do {
                 progressText = "正在合并…"
-                let pdf = try await APIClient.compose(cfg,
-                                                      mode: modeValue,
-                                                      paper: modeValue == "id_card" ? paper : nil,
-                                                      files: uploads)
+                let pdf = try await APIClient.compose(cfg, mode: modeValue, paper: nil, files: uploads)
                 progressText = ""
                 if printAfter {
                     progressText = "正在提交打印…"
-                    let name = modeValue == "invoice" ? "发票合并.pdf" : "身份证.pdf"
-                    let r = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: opts)
+                    let r = try await APIClient.printPDF(cfg, data: pdf, filename: "发票合并.pdf", options: opts)
                     var text = "已提交"
                     if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
                     if let pages = r.pages { text += "，共 \(pages) 页" }
