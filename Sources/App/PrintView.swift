@@ -12,7 +12,15 @@ struct PrintView: View {
         let url: URL
     }
 
+    @State private var mode = "standard"
     @State private var files: [SelectedFile] = []
+    @State private var frontImage: UIImage?
+    @State private var backImage: UIImage?
+    @State private var idPaper = "A4"
+    @State private var showFrontPicker = false
+    @State private var showBackPicker = false
+    @State private var previewItem: PreviewItem?
+
     @State private var options = PrintOptions()
     @State private var showPicker = false
     @State private var info: PrinterInfo?
@@ -29,90 +37,48 @@ struct PrintView: View {
         return types
     }
 
+    private var cfg: ServerConfig {
+        ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
+    }
+
+    private var canPrint: Bool {
+        if busy || server.isEmpty || password.isEmpty { return false }
+        if mode == "id_card" { return frontImage != nil && backImage != nil }
+        return !files.isEmpty
+    }
+
     var body: some View {
         NavigationView {
             Form {
-                Section(header: Text("文件")) {
-                    Button(action: { showPicker = true }) {
-                        HStack {
-                            Image(systemName: "doc.badge.plus")
-                            Text("添加文件（PDF / 图片 / Office）")
-                            Spacer()
-                            Text("\(files.count) 个").foregroundColor(.secondary)
-                        }
-                    }
-                    ForEach(files) { f in
-                        HStack {
-                            Image(systemName: "doc")
-                            Text(f.url.lastPathComponent)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
-                            Text(sizeText(f.url))
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .onDelete { files.remove(atOffsets: $0) }
-                }
-
                 Section {
-                    if password.isEmpty {
-                        Text("请先在「设置」里填写 1180 地址和登录密码")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    } else if let info = info {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(stateColor(info))
-                                .frame(width: 8, height: 8)
-                            Text(stateText(info))
-                            Spacer()
-                            Text("队列 \(info.queuedJobs ?? 0)")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    } else {
-                        Text("正在获取打印机状态…")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
+                    Picker("模式", selection: $mode) {
+                        Text("标准打印").tag("standard")
+                        Text("发票打印").tag("invoice")
+                        Text("身份证打印").tag("id_card")
                     }
-                } header: {
-                    HStack {
-                        Text("打印机 \(printerName)")
-                        Spacer()
-                        Button("刷新") { loadInfo() }
-                            .font(.caption)
-                    }
+                    .pickerStyle(.segmented)
                 }
 
+                if mode == "id_card" {
+                    idCardSection
+                } else {
+                    filesSection
+                }
+
+                printerSection
                 OptionsEditor(options: $options)
-
-                Section {
-                    Button(action: printAll) {
-                        HStack {
-                            Spacer()
-                            Text(busy ? "正在提交…" : "开始打印").bold()
-                            Spacer()
-                        }
-                    }
-                    .disabled(busy || files.isEmpty || server.isEmpty || password.isEmpty)
-
-                    if !progressText.isEmpty {
-                        Text(progressText).font(.footnote).foregroundColor(.secondary)
-                    }
-                    if !message.isEmpty {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundColor(isError ? .red : .green)
-                    }
-                }
+                actionSection
             }
             .navigationTitle("云打印")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("清空") { files.removeAll(); message = "" }
-                        .disabled(files.isEmpty || busy)
+                    Button("清空") {
+                        files.removeAll()
+                        frontImage = nil
+                        backImage = nil
+                        message = ""
+                    }
+                    .disabled(busy)
                 }
             }
             .fileImporter(
@@ -122,14 +88,161 @@ struct PrintView: View {
             ) { result in
                 handleImport(result)
             }
+            .sheet(isPresented: $showFrontPicker) {
+                PhotoPicker { image in frontImage = image }
+            }
+            .sheet(isPresented: $showBackPicker) {
+                PhotoPicker { image in backImage = image }
+            }
+            .sheet(item: $previewItem) { item in
+                NavigationView {
+                    PreviewSheet(item: item)
+                        .navigationTitle("预览")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .navigationBarTrailing) {
+                                Button("完成") { previewItem = nil }
+                            }
+                        }
+                }
+            }
             .onAppear { loadInfo() }
         }
     }
 
-    private var printerName: String {
-        let parts = printerURI.split(separator: "/")
-        return parts.last.map(String.init) ?? "打印机"
+    // MARK: - 文件区
+
+    private var filesSection: some View {
+        Section(header: Text(mode == "invoice" ? "发票文件（可多选，自动合并）" : "文件")) {
+            Button(action: { showPicker = true }) {
+                HStack {
+                    Image(systemName: "doc.badge.plus")
+                    Text("添加文件（PDF / 图片 / Office）")
+                    Spacer()
+                    Text("\(files.count) 个").foregroundColor(.secondary)
+                }
+            }
+            ForEach(files) { f in
+                HStack {
+                    Image(systemName: "doc")
+                    Text(f.url.lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Text(sizeText(f.url))
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            .onDelete { files.remove(atOffsets: $0) }
+        }
     }
+
+    private var idCardSection: some View {
+        Section(header: Text("身份证（正面 + 反面）")) {
+            HStack(spacing: 12) {
+                idSlot(title: "正面", image: frontImage) { showFrontPicker = true }
+                idSlot(title: "反面", image: backImage) { showBackPicker = true }
+            }
+            Picker("纸张", selection: $idPaper) {
+                Text("A4").tag("A4")
+                Text("A5").tag("A5")
+            }
+        }
+    }
+
+    private func idSlot(title: String, image: UIImage?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5]))
+                if let image = image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(4)
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "person.crop.rectangle.badge.plus")
+                        Text(title).font(.caption)
+                    }
+                    .foregroundColor(.secondary)
+                }
+            }
+            .frame(height: 96)
+        }
+    }
+
+    private var printerSection: some View {
+        Section {
+            if password.isEmpty {
+                Text("请先在「设置」里填写 1180 地址和登录密码")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else if let info = info {
+                HStack(spacing: 8) {
+                    Circle().fill(stateColor(info)).frame(width: 8, height: 8)
+                    Text(stateText(info))
+                    Spacer()
+                    Text("队列 \(info.queuedJobs ?? 0)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                Text("正在获取打印机状态…")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+        } header: {
+            HStack {
+                Text("打印机 \(printerName)")
+                Spacer()
+                Button("刷新") { loadInfo() }.font(.caption)
+            }
+        }
+    }
+
+    private var actionSection: some View {
+        Section {
+            Button(action: startPrint) {
+                HStack {
+                    Spacer()
+                    Text(busy ? "正在提交…" : primaryTitle).bold()
+                    Spacer()
+                }
+            }
+            .disabled(!canPrint)
+
+            if mode != "standard" || singlePDF != nil {
+                Button(mode == "standard" ? "预览" : "仅合并预览") {
+                    previewTapped()
+                }
+                .disabled(!canPrint)
+            }
+
+            if !progressText.isEmpty {
+                Text(progressText).font(.footnote).foregroundColor(.secondary)
+            }
+            if !message.isEmpty {
+                Text(message).font(.footnote).foregroundColor(isError ? .red : .green)
+            }
+        }
+    }
+
+    private var primaryTitle: String {
+        switch mode {
+        case "invoice": return "合并并打印"
+        case "id_card": return "合并并打印"
+        default: return "开始打印"
+        }
+    }
+
+    private var singlePDF: URL? {
+        guard files.count == 1, let f = files.first, f.url.pathExtension.lowercased() == "pdf" else { return nil }
+        return f.url
+    }
+
+    // MARK: - 逻辑
 
     private func sizeText(_ url: URL) -> String {
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -156,6 +269,10 @@ struct PrintView: View {
         }
     }
 
+    private var printerName: String {
+        printerURI.split(separator: "/").last.map(String.init) ?? "打印机"
+    }
+
     private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
@@ -178,21 +295,42 @@ struct PrintView: View {
     }
 
     private func loadInfo() {
-        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
         guard cfg.isValid, !password.isEmpty else { return }
         Task { @MainActor in
             info = try? await APIClient.printerInfo(cfg, uri: printerURI)
         }
     }
 
-    private func printAll() {
-        guard !files.isEmpty else { return }
-        busy = true
+    private func startPrint() {
         message = ""
         isError = false
-        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
-        let opts = options
+        busy = true
+        switch mode {
+        case "invoice":
+            composeAndDo(printAfter: true)
+        case "id_card":
+            composeAndDo(printAfter: true)
+        default:
+            printFiles()
+        }
+    }
+
+    private func previewTapped() {
+        if mode == "standard" {
+            if let url = singlePDF {
+                previewItem = PreviewItem(url: url)
+            }
+        } else {
+            message = ""
+            isError = false
+            busy = true
+            composeAndDo(printAfter: false)
+        }
+    }
+
+    private func printFiles() {
         let list = files
+        let opts = options
         Task { @MainActor in
             var pages = 0
             var done = 0
@@ -217,6 +355,62 @@ struct PrintView: View {
             }
             busy = false
             loadInfo()
+        }
+    }
+
+    private func composeAndDo(printAfter: Bool) {
+        let opts = options
+        let modeValue = mode
+        let paper = idPaper
+        let uploads: [APIClient.UploadFile]
+        if modeValue == "id_card" {
+            guard let front = frontImage?.jpegData(compressionQuality: 0.95),
+                  let back = backImage?.jpegData(compressionQuality: 0.95) else {
+                busy = false
+                message = "请先选择身份证正反面"
+                isError = true
+                return
+            }
+            uploads = [
+                APIClient.UploadFile(name: "front.jpg", mime: "image/jpeg", data: front),
+                APIClient.UploadFile(name: "back.jpg", mime: "image/jpeg", data: back)
+            ]
+        } else {
+            uploads = files.compactMap { f in
+                guard let data = try? Data(contentsOf: f.url) else { return nil }
+                return APIClient.UploadFile(name: f.url.lastPathComponent,
+                                            mime: APIClient.mimeType(for: f.url.pathExtension),
+                                            data: data)
+            }
+        }
+        Task { @MainActor in
+            do {
+                progressText = "正在合并…"
+                let pdf = try await APIClient.compose(cfg,
+                                                      mode: modeValue,
+                                                      paper: modeValue == "id_card" ? paper : nil,
+                                                      files: uploads)
+                progressText = ""
+                if printAfter {
+                    progressText = "正在提交打印…"
+                    let name = modeValue == "invoice" ? "发票合并.pdf" : "身份证.pdf"
+                    let r = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: opts)
+                    var text = "已提交"
+                    if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
+                    if let pages = r.pages { text += "，共 \(pages) 页" }
+                    message = text
+                    isError = false
+                } else {
+                    previewItem = PreviewItem(data: pdf)
+                }
+                progressText = ""
+            } catch {
+                progressText = ""
+                message = error.localizedDescription
+                isError = true
+            }
+            busy = false
+            if printAfter { loadInfo() }
         }
     }
 }
