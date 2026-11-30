@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import PDFKit
 
 struct PrintView: View {
     @EnvironmentObject private var inbox: Inbox
@@ -29,6 +30,10 @@ struct PrintView: View {
     @State private var progressText = ""
     @State private var message = ""
     @State private var isError = false
+
+    @State private var duplexAwaiting = false
+    @State private var duplexData: Data?
+    @State private var duplexName = ""
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -214,6 +219,33 @@ struct PrintView: View {
             }
             .disabled(!canPrint)
 
+            if mode == "standard" && files.count == 1 && !duplexAwaiting {
+                Button("手动双面（奇数倒序 + 偶数正序）") {
+                    startDuplex()
+                }
+                .disabled(busy)
+            }
+
+            if duplexAwaiting {
+                Button {
+                    continueDuplex()
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text("已翻面，继续打印偶数页").bold()
+                        Spacer()
+                    }
+                }
+                .disabled(busy)
+                Button("取消剩余部分") {
+                    duplexAwaiting = false
+                    duplexData = nil
+                    message = "已取消，未打印偶数页"
+                    isError = false
+                }
+                .disabled(busy)
+            }
+
             if mode != "standard" || singlePDF != nil {
                 Button(mode == "standard" ? "预览" : "仅合并预览") {
                     previewTapped()
@@ -352,6 +384,67 @@ struct PrintView: View {
             } else {
                 message = "全部提交完成，共 \(pages) 页"
                 isError = false
+            }
+            busy = false
+            loadInfo()
+        }
+    }
+
+    private func startDuplex() {
+        guard files.count == 1, let file = files.first else { return }
+        message = ""
+        isError = false
+        busy = true
+        let opts = options
+        Task { @MainActor in
+            do {
+                progressText = "正在准备文档…"
+                let (pdf, name) = try await APIClient.preparePDF(cfg, fileURL: file.url, options: opts)
+                let odd = try PageTools.oddReversedPDF(pdf)
+                let total = PDFDocument(data: pdf)?.pageCount ?? 0
+                let oddCount = (total + 1) / 2
+                progressText = "正在打印奇数页（倒序）…"
+                var oddOptions = opts
+                oddOptions.pageSet = "all"
+                _ = try await APIClient.printPDF(cfg, data: odd, filename: name, options: oddOptions)
+                duplexData = pdf
+                duplexName = name
+                duplexAwaiting = true
+                progressText = ""
+                message = "第一趟已提交：奇数页倒序共 \(oddCount) 张。把出纸整叠翻面放回后，点「已翻面，继续打印偶数页」。"
+                isError = false
+            } catch {
+                progressText = ""
+                message = error.localizedDescription
+                isError = true
+            }
+            busy = false
+            loadInfo()
+        }
+    }
+
+    private func continueDuplex() {
+        guard let pdf = duplexData else { return }
+        let name = duplexName.isEmpty ? "duplex.pdf" : duplexName
+        message = ""
+        isError = false
+        busy = true
+        let opts = options
+        Task { @MainActor in
+            do {
+                progressText = "正在打印偶数页（正序）…"
+                var evenOptions = opts
+                evenOptions.pageSet = "even"
+                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: evenOptions)
+                duplexAwaiting = false
+                duplexData = nil
+                progressText = ""
+                message = "第二趟已提交：偶数页正序。"
+                isError = false
+            } catch {
+                progressText = ""
+                message = error.localizedDescription
+                isError = true
             }
             busy = false
             loadInfo()
