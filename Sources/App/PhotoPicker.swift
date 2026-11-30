@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 struct PhotoPicker: UIViewControllerRepresentable {
     var onPick: (UIImage) -> Void
