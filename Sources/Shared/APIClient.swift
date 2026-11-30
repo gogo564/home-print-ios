@@ -153,6 +153,12 @@ enum APIClient {
                                      orientation: options.orientation, paper: options.paperSize)
             name = (name as NSString).deletingPathExtension + ".pdf"
         }
+        if options.pageSet == "odd-reverse" {
+            data = try PageTools.oddReversedPDF(data)
+            var serverOptions = options
+            serverOptions.pageSet = "all"
+            return try await submitPrint(cfg, data: data, filename: name, options: serverOptions)
+        }
         return try await submitPrint(cfg, data: data, filename: name, options: options)
     }
 
