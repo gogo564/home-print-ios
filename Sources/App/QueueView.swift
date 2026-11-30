@@ -1,46 +1,38 @@
 import SwiftUI
 
-struct QueueView: View {
+struct RecordsView: View {
     @AppStorage("server") private var server = ""
-    @AppStorage("token") private var token = ""
-    @AppStorage("printer") private var printer = "M1213nf"
+    @AppStorage("username") private var username = "admin"
+    @AppStorage("password") private var password = ""
+    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
 
-    @State private var jobs: [JobItem] = []
-    @State private var stateText = ""
+    @State private var records: [CWRecord] = []
     @State private var message = ""
     @State private var loading = false
 
     var body: some View {
         NavigationView {
             List {
-                if !stateText.isEmpty {
-                    Section {
-                        Text(stateText)
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                Section(header: Text("排队中")) {
-                    if loading && jobs.isEmpty {
+                Section(header: Text("最近打印")) {
+                    if loading && records.isEmpty {
                         Text("读取中…").foregroundColor(.secondary)
-                    } else if jobs.isEmpty {
-                        Text("队列为空").foregroundColor(.secondary)
+                    } else if records.isEmpty {
+                        Text("暂无记录").foregroundColor(.secondary)
                     } else {
-                        ForEach(jobs) { job in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(job.id).font(.body)
-                                    if let size = job.size {
-                                        Text(sizeText(size))
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                    }
+                        ForEach(records) { r in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(r.filename).lineLimit(1)
+                                HStack(spacing: 6) {
+                                    Text("\(r.pages) 页")
+                                    Text(r.status)
+                                    if r.isColor == true { Text("彩色") }
+                                    if r.isDuplex == true { Text("双面") }
                                 }
-                                Spacer()
-                                Button("取消") { cancel(job.id) }
-                                    .buttonStyle(.borderless)
-                                    .foregroundColor(.red)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                Text(displayTime(r.createdAt))
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
                             }
                         }
                     }
@@ -52,7 +44,7 @@ struct QueueView: View {
                     }
                 }
             }
-            .navigationTitle("打印队列")
+            .navigationTitle("打印记录")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("刷新") { load() }
@@ -62,45 +54,32 @@ struct QueueView: View {
         }
     }
 
-    private func sizeText(_ size: Int) -> String {
-        if size >= 1048576 { return String(format: "%.1f MB", Double(size) / 1048576.0) }
-        if size >= 1024 { return "\(size / 1024) KB" }
-        return "\(size) B"
+    private func displayTime(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        if let d = f.date(from: iso) {
+            let out = DateFormatter()
+            out.dateFormat = "MM-dd HH:mm"
+            return out.string(from: d)
+        }
+        return iso.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")
     }
 
     private func load() {
-        let cfg = ServerConfig(baseURL: server, token: token, printer: printer)
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
         guard cfg.isValid else {
-            message = "请先在设置里填写服务器地址"
+            message = "请先在设置里填写 1180 地址"
             return
         }
         loading = true
         message = ""
         Task { @MainActor in
             do {
-                let r = try await APIClient.jobs(cfg: cfg)
-                jobs = r.jobs ?? []
-                var parts: [String] = []
-                if let states = r.printer_state {
-                    for (_, v) in states { parts.append(v) }
-                }
-                stateText = parts.joined(separator: "\n")
+                records = try await APIClient.records(cfg)
             } catch {
                 message = error.localizedDescription
             }
             loading = false
-        }
-    }
-
-    private func cancel(_ job: String) {
-        let cfg = ServerConfig(baseURL: server, token: token, printer: printer)
-        Task { @MainActor in
-            do {
-                _ = try await APIClient.cancel(cfg: cfg, job: job)
-                load()
-            } catch {
-                message = error.localizedDescription
-            }
         }
     }
 }
