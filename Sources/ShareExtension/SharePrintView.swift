@@ -66,7 +66,7 @@ struct SharePrintView: View {
                     .disabled(busy || server.isEmpty || password.isEmpty)
 
                     if !duplexAwaiting {
-                        Button("手动双面（奇数倒序 + 偶数正序）") {
+                        Button("手动双面（奇数正序 → 偶数倒序）") {
                             startDuplex()
                         }
                         .disabled(busy || server.isEmpty || password.isEmpty)
@@ -76,7 +76,7 @@ struct SharePrintView: View {
                         } label: {
                             HStack {
                                 Spacer()
-                                Text("已翻面，继续打印偶数页").bold()
+                                Text("放好了，继续打印偶数页").bold()
                                 Spacer()
                             }
                         }
@@ -128,16 +128,15 @@ struct SharePrintView: View {
             do {
                 progressText = "正在准备文档…"
                 let (pdf, name) = try await APIClient.preparePDF(cfg, fileURL: file, options: opts)
-                let odd = try PageTools.oddReversedPDF(pdf)
-                progressText = "正在打印奇数页（倒序）…"
-                var oddOptions = opts
-                oddOptions.pageSet = "all"
-                _ = try await APIClient.printPDF(cfg, data: odd, filename: name, options: oddOptions)
+                progressText = "正在打印奇数页（正序）…"
+                var firstPass = opts
+                firstPass.pageSet = "odd"
+                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: firstPass)
                 duplexData = pdf
                 duplexName = name
                 duplexAwaiting = true
                 progressText = ""
-                message = "第一趟已提交（奇数页倒序）。翻面放好纸后点「已翻面，继续打印偶数页」。"
+                message = "第一趟已提交：奇数页正序。出纸原样放回（空白面朝上，不要翻面），再点继续。"
                 isError = false
             } catch {
                 progressText = ""
@@ -158,14 +157,14 @@ struct SharePrintView: View {
         let opts = options
         Task { @MainActor in
             do {
-                progressText = "正在打印偶数页（正序）…"
-                var evenOptions = opts
-                evenOptions.pageSet = "even"
-                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: evenOptions)
+                progressText = "正在打印偶数页（倒序）…"
+                var secondPass = opts
+                secondPass.pageSet = "even-reverse"
+                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: secondPass)
                 duplexAwaiting = false
                 duplexData = nil
                 progressText = ""
-                message = "第二趟已提交：偶数页正序。"
+                message = "第二趟已提交：偶数页倒序。取纸后顶面就是第 1 页。"
                 isError = false
             } catch {
                 progressText = ""
