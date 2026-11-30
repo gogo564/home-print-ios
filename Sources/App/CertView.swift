@@ -32,6 +32,15 @@ struct CertView: View {
     @AppStorage("password", store: SharedDefaults.store) private var password = ""
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
+    private enum Side { case front, back }
+
+    private struct CropTarget: Identifiable {
+        let id = UUID()
+        let side: Side
+        let image: UIImage
+        let quad: CropQuad?
+    }
+
     @State private var templateId = "idcard"
     @State private var front: UIImage?
     @State private var back: UIImage?
@@ -44,8 +53,16 @@ struct CertView: View {
     @State private var note = ""
     @State private var autoCrop = true
     @State private var enhance = "auto"
+    @State private var watermarkOn = false
+    @State private var watermarkText = "仅供办理业务使用"
+
     @State private var rawFront: UIImage?
     @State private var rawBack: UIImage?
+    @State private var cropFront: UIImage?
+    @State private var cropBack: UIImage?
+    @State private var pendingCrops: [CropTarget] = []
+    @State private var cropTarget: CropTarget?
+
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
@@ -67,6 +84,10 @@ struct CertView: View {
         return CGSize(width: template.widthMM, height: template.heightMM)
     }
 
+    private var cardRatio: CGFloat {
+        max(sizeMM.width, sizeMM.height) / max(min(sizeMM.width, sizeMM.height), 1)
+    }
+
     private var canPrint: Bool {
         if busy || server.isEmpty || password.isEmpty { return false }
         if template.needsBack { return front != nil && back != nil }
@@ -82,9 +103,7 @@ struct CertView: View {
                     }
                 }
                 .onChange(of: templateId) { _ in
-                    front = nil
-                    back = nil
-                    previewImage = nil
+                    resetImages()
                     copies = template.defaultCopies
                 }
 
@@ -111,50 +130,39 @@ struct CertView: View {
                         Image(systemName: "photo.badge.plus")
                         Text(template.needsBack ? "选择正反面两张" : "选择图片")
                         Spacer()
+                        if front != nil {
+                            Text("重新选择").font(.caption).foregroundColor(.secondary)
+                        }
                     }
                 }
 
-                Toggle("自动裁边校正", isOn: $autoCrop)
-                    .onChange(of: autoCrop) { _ in reprocessAll() }
+                Toggle("自动识别并矫正边缘", isOn: $autoCrop)
+                    .onChange(of: autoCrop) { on in
+                        if on {
+                            beginCrop()
+                        } else {
+                            cropFront = nil
+                            cropBack = nil
+                            finishImages()
+                        }
+                    }
 
                 Picker("增强", selection: $enhance) {
                     Text("原图").tag("none")
                     Text("增强").tag("auto")
                     Text("灰度").tag("gray")
+                    Text("黑白").tag("bw")
                 }
-                .onChange(of: enhance) { _ in reprocessAll() }
+                .onChange(of: enhance) { _ in finishImages() }
 
                 if template.needsBack {
                     HStack(alignment: .top, spacing: 12) {
-                        VStack(spacing: 6) {
-                            thumb(front, title: "正面")
-                            Button("旋转 90°") {
-                                front = front.map(CertImage.rotated)
-                                refreshPreview()
-                            }
+                        sideColumn(title: "正面", side: .front, image: front)
+                        sideColumn(title: "反面", side: .back, image: back)
+                    }
+                    if front != nil && back != nil {
+                        Button("对调正反面") { swapSides() }
                             .font(.caption)
-                            .buttonStyle(.borderless)
-                            .disabled(front == nil)
-                        }
-                        VStack(spacing: 6) {
-                            thumb(back, title: "反面")
-                            Button("旋转 90°") {
-                                back = back.map(CertImage.rotated)
-                                refreshPreview()
-                            }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
-                            .disabled(back == nil)
-                        }
-                        if front != nil && back != nil {
-                            Button("对调") {
-                                let tmp = front
-                                front = back
-                                back = tmp
-                                refreshPreview()
-                            }
-                            .buttonStyle(.borderless)
-                        }
                     }
                 } else if let front = front {
                     Image(uiImage: front)
@@ -162,9 +170,11 @@ struct CertView: View {
                         .scaledToFit()
                         .frame(maxHeight: 160)
                         .frame(maxWidth: .infinity)
-                    Button("旋转 90°") {
-                        self.front = CertImage.rotated(front)
-                        refreshPreview()
+                    HStack(spacing: 20) {
+                        Button("旋转 90°") { rotate(.front) }
+                        if rawFront != nil {
+                            Button("调整边缘") { reopenCrop(.front) }
+                        }
                     }
                     .font(.caption)
                 }
@@ -175,6 +185,15 @@ struct CertView: View {
                     .onChange(of: copies) { _ in refreshPreview() }
             } footer: {
                 Text("卡片类按真实尺寸平铺，照片类自动裁剪填满；超过一页会自动分页")
+            }
+
+            Section(header: Text("防盗水印")) {
+                Toggle("添加水印", isOn: $watermarkOn)
+                    .onChange(of: watermarkOn) { _ in refreshPreview() }
+                if watermarkOn {
+                    TextField("水印文字", text: $watermarkText)
+                        .onChange(of: watermarkText) { _ in refreshPreview() }
+                }
             }
 
             Section {
@@ -224,6 +243,20 @@ struct CertView: View {
                 applyPicked(images)
             }
         }
+        .sheet(item: $cropTarget) { target in
+            CertCropView(image: target.image,
+                         title: target.side == .front ? "调整正面边缘" : "调整反面边缘",
+                         expectedRatio: cardRatio,
+                         initialQuad: target.quad,
+                         onConfirm: { image in
+                             if target.side == .front { cropFront = image } else { cropBack = image }
+                             advanceCrop()
+                         },
+                         onSkip: {
+                             if target.side == .front { cropFront = nil } else { cropBack = nil }
+                             advanceCrop()
+                         })
+        }
         .sheet(item: $previewItem) { item in
             NavigationView {
                 PreviewSheet(item: item)
@@ -238,40 +271,188 @@ struct CertView: View {
         }
     }
 
-    private func applyPicked(_ images: [UIImage]) {
-        guard let first = images.first else { return }
-        rawFront = CertImage.normalizedForUse(first)
-        rawBack = images.count > 1 ? CertImage.normalizedForUse(images[1]) : nil
-        reprocessAll()
+    // MARK: - 子视图
+
+    private func sideColumn(title: String, side: Side, image: UIImage?) -> some View {
+        VStack(spacing: 6) {
+            thumb(image, title: title)
+            HStack(spacing: 14) {
+                Button {
+                    rotate(side)
+                } label: {
+                    Image(systemName: "rotate.right")
+                }
+                .disabled(image == nil)
+                Button {
+                    reopenCrop(side)
+                } label: {
+                    Image(systemName: "crop")
+                }
+                .disabled(rawImage(side) == nil)
+            }
+            .font(.system(size: 15))
+            .buttonStyle(.borderless)
+        }
     }
 
-    private func reprocessAll() {
-        guard let raw = rawFront else { return }
-        let needsBack = template.needsBack
-        let ratio = max(sizeMM.width, sizeMM.height) / max(min(sizeMM.width, sizeMM.height), 1)
-        let crop = autoCrop
-        let mode = enhance
-        let rawB = rawBack
-        note = crop ? "正在识别证件边缘…" : ""
-        DispatchQueue.global(qos: .userInitiated).async {
-            var results: [(UIImage, Bool)] = []
-            results.append(CertImage.process(raw, expectedRatio: ratio, autoCrop: crop, enhance: mode))
-            if needsBack, let rawB = rawB {
-                results.append(CertImage.process(rawB, expectedRatio: ratio, autoCrop: crop, enhance: mode))
+    private func thumb(_ image: UIImage?, title: String) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5]))
+            if let image = image {
+                Image(uiImage: image).resizable().scaledToFit().padding(4)
+            } else {
+                Text(title).font(.caption).foregroundColor(.secondary)
             }
+        }
+        .frame(height: 84)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func fmt(_ v: CGFloat) -> String {
+        String(format: "%.1f", Double(v))
+    }
+
+    // MARK: - 取图与处理
+
+    private func rawImage(_ side: Side) -> UIImage? {
+        side == .front ? rawFront : rawBack
+    }
+
+    private func applyPicked(_ images: [UIImage]) {
+        guard let first = images.first else { return }
+        var f = CertImage.normalizedForUse(first)
+        var b = images.count > 1 ? CertImage.normalizedForUse(images[1]) : nil
+
+        // 人像检测：正面才有头像，顺序反了就自动换过来
+        if template.needsBack, let bImg = b, !CertImage.hasFace(f), CertImage.hasFace(bImg) {
+            b = f
+            f = bImg
+            note = "已按人像自动判定正反面，可用「对调正反面」修正"
+        } else {
+            note = ""
+        }
+
+        rawFront = f
+        rawBack = b
+        cropFront = nil
+        cropBack = nil
+        pendingCrops = []
+
+        if autoCrop {
+            beginCrop()
+        } else {
+            finishImages()
+        }
+    }
+
+    /// 自动检测两张图边缘，然后依次进入四角微调
+    private func beginCrop() {
+        guard let rf = rawFront else { return }
+        let rb = rawBack
+        note = "正在识别证件边缘…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let qf = CertImage.detectQuad(rf)
+            let qb = rb.flatMap { CertImage.detectQuad($0) }
             DispatchQueue.main.async {
-                if needsBack {
-                    front = results.first?.0
-                    back = results.count > 1 ? results[1].0 : nil
-                } else {
-                    front = results.first?.0
+                var list = [CropTarget(side: .front, image: rf, quad: qf)]
+                if let rb = rb {
+                    list.append(CropTarget(side: .back, image: rb, quad: qb))
                 }
-                let missed = results.contains { !$0.1 }
-                note = crop ? (missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正") : ""
+                if qf == nil {
+                    note = "未识别到正面边缘，可手动拖动四角"
+                } else if template.needsBack && qb == nil {
+                    note = "已识别正面，反面需手动调整四角"
+                } else {
+                    note = ""
+                }
+                pendingCrops = Array(list.dropFirst())
+                // 等照片选择器完全收起再弹调整界面，避免两个 sheet 冲突
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    cropTarget = list.first
+                }
+            }
+        }
+    }
+
+    private func advanceCrop() {
+        cropTarget = nil
+        if pendingCrops.isEmpty {
+            finishImages()
+            return
+        }
+        let next = pendingCrops.removeFirst()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            cropTarget = next
+        }
+    }
+
+    private func reopenCrop(_ side: Side) {
+        guard let raw = rawImage(side) else { return }
+        pendingCrops = []
+        DispatchQueue.global(qos: .userInitiated).async {
+            let q = CertImage.detectQuad(raw)
+            DispatchQueue.main.async {
+                cropTarget = CropTarget(side: side, image: raw, quad: q)
+            }
+        }
+    }
+
+    /// 用（校正过的）原图 + 当前滤镜生成最终图片
+    private func finishImages() {
+        guard let rf = rawFront else { return }
+        let rb = template.needsBack ? rawBack : nil
+        let srcF = cropFront ?? rf
+        let srcB = rb.map { cropBack ?? $0 }
+        let mode = enhance
+        DispatchQueue.global(qos: .userInitiated).async {
+            let f = CertImage.finish(srcF, enhance: mode)
+            let b = srcB.map { CertImage.finish($0, enhance: mode) }
+            DispatchQueue.main.async {
+                front = f
+                back = b
                 refreshPreview()
             }
         }
     }
+
+    private func rotate(_ side: Side) {
+        if let c = side == .front ? cropFront : cropBack {
+            if side == .front { cropFront = CertImage.rotated(c) } else { cropBack = CertImage.rotated(c) }
+        } else if let r = rawImage(side) {
+            if side == .front { rawFront = CertImage.rotated(r) } else { rawBack = CertImage.rotated(r) }
+        }
+        finishImages()
+    }
+
+    private func swapSides() {
+        let f = front, b = back
+        front = b
+        back = f
+        let rf = rawFront, rb = rawBack
+        rawFront = rb
+        rawBack = rf
+        let cf = cropFront, cb = cropBack
+        cropFront = cb
+        cropBack = cf
+        refreshPreview()
+    }
+
+    private func resetImages() {
+        front = nil
+        back = nil
+        rawFront = nil
+        rawBack = nil
+        cropFront = nil
+        cropBack = nil
+        pendingCrops = []
+        cropTarget = nil
+        previewImage = nil
+        note = ""
+        message = ""
+    }
+
+    // MARK: - 排版与打印
 
     private func buildPDF() -> Data? {
         guard let frontImage = front else { return nil }
@@ -279,7 +460,8 @@ struct CertView: View {
                               back: template.needsBack ? back : nil,
                               sizeMM: sizeMM,
                               copies: copies,
-                              fill: template.fill)
+                              fill: template.fill,
+                              watermark: watermarkOn ? watermarkText : nil)
     }
 
     private func previewTapped() {
@@ -308,24 +490,6 @@ struct CertView: View {
         }
     }
 
-    private func thumb(_ image: UIImage?, title: String) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [5]))
-            if let image = image {
-                Image(uiImage: image).resizable().scaledToFit().padding(4)
-            } else {
-                Text(title).font(.caption).foregroundColor(.secondary)
-            }
-        }
-        .frame(height: 84)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func fmt(_ v: CGFloat) -> String {
-        String(format: "%.1f", Double(v))
-    }
-
     private func startPrint() {
         guard let frontImage = front else { return }
         message = ""
@@ -334,7 +498,8 @@ struct CertView: View {
                                        back: template.needsBack ? back : nil,
                                        sizeMM: sizeMM,
                                        copies: copies,
-                                       fill: template.fill) else {
+                                       fill: template.fill,
+                                       watermark: watermarkOn ? watermarkText : nil) else {
             message = "生成失败"
             isError = true
             return
@@ -364,7 +529,12 @@ struct CertView: View {
 enum CertLayout {
     static let mmToPt: CGFloat = 72.0 / 25.4
 
-    static func pdf(front: UIImage, back: UIImage?, sizeMM: CGSize, copies: Int, fill: Bool) -> Data? {
+    static func pdf(front: UIImage,
+                    back: UIImage?,
+                    sizeMM: CGSize,
+                    copies: Int,
+                    fill: Bool,
+                    watermark: String? = nil) -> Data? {
         let page = CGSize(width: 595.28, height: 841.89)
         let margin: CGFloat = 28
         let gap: CGFloat = 8
@@ -402,10 +572,40 @@ enum CertLayout {
                     } else {
                         draw(front, in: CGRect(x: x, y: y, width: card.width, height: card.height), fill: fill)
                     }
+                    if let wm = watermark, !wm.isEmpty {
+                        drawWatermark(wm, in: CGRect(x: x, y: y, width: tile.width, height: tile.height))
+                    }
                 }
                 placed += count
             }
         }
+    }
+
+    private static func drawWatermark(_ text: String, in rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.saveGState()
+        UIBezierPath(rect: rect).addClip()
+        let fontSize = max(rect.height * 0.085, 8)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: fontSize, weight: .semibold),
+            .foregroundColor: UIColor.black.withAlphaComponent(0.13)
+        ]
+        let str = text as NSString
+        let textSize = str.size(withAttributes: attrs)
+        ctx.translateBy(x: rect.midX, y: rect.midY)
+        ctx.rotate(by: -22 * CGFloat.pi / 180)
+        let stepX = textSize.width + max(fontSize * 2, 24)
+        let stepY = textSize.height + max(fontSize * 2, 24)
+        var y = -rect.height
+        while y < rect.height {
+            var x = -rect.width
+            while x < rect.width {
+                str.draw(at: CGPoint(x: x, y: y), withAttributes: attrs)
+                x += stepX
+            }
+            y += stepY
+        }
+        ctx.restoreGState()
     }
 
     private static func oriented(_ image: UIImage, landscape: Bool) -> UIImage {
@@ -440,40 +640,120 @@ enum CertLayout {
     }
 }
 
-/// 证件照片预处理：先纠正 EXIF 方向，再用 Vision 找证件四角做透视校正（自动裁边 + 转正）
+/// 证件照片预处理：方向纠正、边缘检测、透视校正、滤镜增强
 enum CertImage {
     private static let ciContext = CIContext()
 
-    static func process(_ image: UIImage, expectedRatio: CGFloat, autoCrop: Bool, enhance: String) -> (UIImage, Bool) {
-        let base = normalized(image)
-        var out = base
-        var detected = false
-        if autoCrop, let corrected = detectAndCorrect(base, expectedRatio: expectedRatio) {
-            out = corrected
-            detected = true
-        }
-        if enhance != "none" {
-            out = enhanced(out, mode: enhance)
-        }
-        return (out, detected)
+    static func normalizedForUse(_ image: UIImage) -> UIImage {
+        normalized(image)
     }
 
-    /// 文档增强：提高对比度、去灰底，灰度模式进一步压制彩色噪点
+    /// 只做增强，不做几何变换（几何已在四角微调里完成）
+    static func finish(_ image: UIImage, enhance: String) -> UIImage {
+        guard enhance != "none" else { return image }
+        return enhanced(image, mode: enhance)
+    }
+
+    static func resized(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let base = normalized(image)
+        let m = max(base.size.width, base.size.height)
+        guard m > maxDimension, m > 1 else { return base }
+        let scale = maxDimension / m
+        let size = CGSize(width: base.size.width * scale, height: base.size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            base.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    /// 是否检测到人脸（用于自动判断身份证正反面）
+    static func hasFace(_ image: UIImage) -> Bool {
+        guard let cg = normalized(image).cgImage else { return false }
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        let request = VNDetectFaceRectanglesRequest()
+        guard (try? handler.perform([request])) != nil else { return false }
+        return !(request.results?.isEmpty ?? true)
+    }
+
+    /// 检测证件四角，返回归一化坐标（原点左上）
+    static func detectQuad(_ image: UIImage) -> CropQuad? {
+        guard let cgImage = normalized(image).cgImage else { return nil }
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        var observation: VNRectangleObservation?
+
+        // 文档分割专为扫描设计，比矩形检测稳
+        let docRequest = VNDetectDocumentSegmentationRequest()
+        if (try? handler.perform([docRequest])) != nil {
+            observation = docRequest.results?.first
+        }
+
+        if observation == nil {
+            let request = VNDetectRectanglesRequest()
+            request.maximumObservations = 1
+            request.minimumConfidence = 0.6
+            request.minimumAspectRatio = 0.4
+            request.maximumAspectRatio = 1.0
+            request.quadratureTolerance = 40
+            request.minimumSize = 0.15
+            try? handler.perform([request])
+            observation = request.results?.first
+        }
+
+        guard let obs = observation else { return nil }
+        // 面积过小说明框到的是证件内部图案（例如国徽），不作为初始值
+        let box = obs.boundingBox
+        guard box.width * box.height >= 0.2 else { return nil }
+
+        func flip(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: 1 - p.y) }
+        return CropQuad(tl: flip(obs.topLeft),
+                        tr: flip(obs.topRight),
+                        br: flip(obs.bottomRight),
+                        bl: flip(obs.bottomLeft))
+    }
+
+    /// 按四角做透视校正
+    static func correct(_ image: UIImage, quad: CropQuad) -> UIImage? {
+        guard let cgImage = normalized(image).cgImage else { return nil }
+        let ci = CIImage(cgImage: cgImage)
+        let w = ci.extent.width
+        let h = ci.extent.height
+        guard w > 1, h > 1 else { return nil }
+        // 归一化坐标（左上原点）转 CIImage 坐标（左下原点）
+        func pt(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * w, y: (1 - p.y) * h) }
+        let filter = CIFilter.perspectiveCorrection()
+        filter.inputImage = ci
+        filter.topLeft = pt(quad.tl)
+        filter.topRight = pt(quad.tr)
+        filter.bottomLeft = pt(quad.bl)
+        filter.bottomRight = pt(quad.br)
+        guard let output = filter.outputImage,
+              let outCG = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: outCG, scale: 1, orientation: .up)
+    }
+
+    /// 文档增强：提高对比度、去灰底；灰度/黑白进一步压制色彩
     private static func enhanced(_ image: UIImage, mode: String) -> UIImage {
-        guard let cg = image.cgImage else { return image }
+        guard let cg = normalized(image).cgImage else { return image }
         let input = CIImage(cgImage: cg)
         let controls = CIFilter.colorControls()
         controls.inputImage = input
-        controls.contrast = 1.25
-        controls.brightness = 0.03
-        controls.saturation = mode == "gray" ? 0 : 1.05
+        if mode == "bw" {
+            controls.contrast = 1.9
+            controls.brightness = 0.06
+            controls.saturation = 0
+        } else if mode == "gray" {
+            controls.contrast = 1.3
+            controls.brightness = 0.03
+            controls.saturation = 0
+        } else {
+            controls.contrast = 1.25
+            controls.brightness = 0.03
+            controls.saturation = 1.05
+        }
         guard let output = controls.outputImage,
               let outCG = ciContext.createCGImage(output, from: output.extent) else { return image }
         return UIImage(cgImage: outCG, scale: image.scale, orientation: .up)
-    }
-
-    static func normalizedForUse(_ image: UIImage) -> UIImage {
-        normalized(image)
     }
 
     static func rotated(_ image: UIImage) -> UIImage {
@@ -498,57 +778,6 @@ enum CertImage {
         return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: image.size))
         }
-    }
-
-    private static func detectAndCorrect(_ image: UIImage, expectedRatio: CGFloat) -> UIImage? {
-        guard let cg = image.cgImage else { return nil }
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        var observation: VNRectangleObservation?
-
-        // 优先使用文档分割（专为扫描设计，比矩形检测稳）
-        let docRequest = VNDetectDocumentSegmentationRequest()
-        if (try? handler.perform([docRequest])) != nil {
-            observation = docRequest.results?.first
-        }
-
-        // 回退到矩形检测
-        if observation == nil {
-            let request = VNDetectRectanglesRequest()
-            request.maximumObservations = 1
-            request.minimumConfidence = 0.6
-            request.minimumAspectRatio = 0.5
-            request.maximumAspectRatio = 1.0
-            request.quadratureTolerance = 40
-            request.minimumSize = 0.15
-            try? handler.perform([request])
-            observation = request.results?.first
-        }
-
-        guard let obs = observation else { return nil }
-        // 面积校验：检测框太小说明识别到的是证件内部的图案（例如国徽），弃用
-        let box = obs.boundingBox
-        let boxArea = box.width * box.height
-        guard boxArea >= 0.25 else { return nil }
-        let ci = CIImage(cgImage: cg)
-        let w = ci.extent.width
-        let h = ci.extent.height
-        // Vision 坐标原点在左下，与 CIImage 一致
-        func p(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * w, y: point.y * h) }
-        let filter = CIFilter.perspectiveCorrection()
-        filter.inputImage = ci
-        filter.topLeft = p(obs.topLeft)
-        filter.topRight = p(obs.topRight)
-        filter.bottomLeft = p(obs.bottomLeft)
-        filter.bottomRight = p(obs.bottomRight)
-        guard let output = filter.outputImage,
-              let outCG = ciContext.createCGImage(output, from: output.extent) else { return nil }
-        // 长宽比校验：校正结果必须接近模板比例，否则视为误识别
-        let ow = output.extent.width
-        let oh = output.extent.height
-        guard ow > 1, oh > 1, expectedRatio > 1 else { return nil }
-        let ratio = max(ow, oh) / min(ow, oh)
-        guard abs(ratio - expectedRatio) / expectedRatio <= 0.3 else { return nil }
-        return UIImage(cgImage: outCG, scale: image.scale, orientation: .up)
     }
 }
 

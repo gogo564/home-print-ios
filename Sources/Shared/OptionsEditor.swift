@@ -3,9 +3,19 @@ import SwiftUI
 /// App 与分享扩展共用的打印参数编辑器（对应 1180 网页端的参数）
 struct OptionsEditor: View {
     @Binding var options: PrintOptions
+    /// 为 true 时不套 Section，便于嵌入 DisclosureGroup 等容器
+    var embedded: Bool = false
 
     var body: some View {
-        Section(header: Text("打印参数")) {
+        if embedded {
+            rows
+        } else {
+            Section(header: Text("打印参数")) { rows }
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
             Stepper(value: $options.copies, in: 1...99) {
                 Text("份数：\(options.copies)")
             }
@@ -49,6 +59,5 @@ struct OptionsEditor: View {
             }
 
             Toggle("镜像打印", isOn: $options.mirror)
-        }
     }
 }

@@ -28,6 +28,7 @@ struct PrintView: View {
     @State private var mode = "standard"
     @State private var files: [SelectedFile] = []
     @State private var previewItem: PreviewItem?
+    @State private var showAdvanced = false
 
     @State private var options = PrintOptions()
     @State private var showPicker = false
@@ -60,32 +61,39 @@ struct PrintView: View {
 
     private var content: some View {
         Form {
-                if showModePicker {
-                    Section {
-                        Picker("模式", selection: $mode) {
-                            Text("标准打印").tag("standard")
-                            Text("发票打印").tag("invoice")
-                        }
-                        .pickerStyle(.segmented)
+            if showModePicker {
+                Section {
+                    Picker("模式", selection: $mode) {
+                        Text("标准打印").tag("standard")
+                        Text("发票打印").tag("invoice")
                     }
+                    .pickerStyle(.segmented)
                 }
-
-                filesSection
-
-                printerSection
-                if showModePicker {
-                    Section {
-                        NavigationLink(destination: CertView()) {
-                            Label("证件照打印（按真实尺寸）", systemImage: "person.text.rectangle")
-                        }
-                        NavigationLink(destination: A3SplitView()) {
-                            Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
-                        }
-                    }
-                }
-                OptionsEditor(options: $options)
-                actionSection
             }
+
+            filesSection
+
+            printerSection
+
+            Section {
+                DisclosureGroup(isExpanded: $showAdvanced) {
+                    OptionsEditor(options: $options, embedded: true)
+                } label: {
+                    Label("更多设置", systemImage: "slider.horizontal.3")
+                }
+            }
+
+            if showModePicker {
+                Section {
+                    NavigationLink(destination: CertView()) {
+                        Label("证件照打印（按真实尺寸）", systemImage: "person.text.rectangle")
+                    }
+                    NavigationLink(destination: A3SplitView()) {
+                        Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
+                    }
+                }
+            }
+        }
             .navigationTitle(showModePicker ? "云打印" : (startMode == "invoice" ? "发票合并" : "文件打印"))
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -95,6 +103,9 @@ struct PrintView: View {
                     }
                     .disabled(busy)
                 }
+            }
+            .safeAreaInset(edge: .bottom) {
+                bottomBar
             }
             .sheet(isPresented: $showPicker) {
                 DocumentPicker { urls in
@@ -134,24 +145,43 @@ struct PrintView: View {
                 Button(action: { showPicker = true }) {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.badge.plus")
-                            .font(.system(size: 28))
-                        Text("添加文件").font(.headline)
+                            .font(.system(size: 32, weight: .light))
+                        Text("选择文件")
+                            .font(.title3.bold())
                         Text("PDF / 图片 / Office，可多选")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+                    .foregroundColor(.accentColor)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
+                    .padding(.vertical, 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(Color.accentColor.opacity(0.35),
+                                          style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    )
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+                .listRowBackground(Color.clear)
             } else {
                 Button(action: { showPicker = true }) {
-                    HStack {
+                    HStack(spacing: 10) {
                         Image(systemName: "doc.badge.plus")
-                        Text("继续添加")
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("继续添加文件").font(.headline)
+                            Text("已选 \(files.count) 个文件").font(.caption).foregroundColor(.secondary)
+                        }
                         Spacer()
-                        Text("共 \(files.count) 个").foregroundColor(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+
                 ForEach(files) { f in
                     HStack {
                         Image(systemName: "doc")
@@ -198,25 +228,20 @@ struct PrintView: View {
         }
     }
 
-    private var actionSection: some View {
-        Section {
-            Button(action: startPrint) {
-                HStack {
-                    Spacer()
-                    Text(busy ? "正在提交…" : primaryTitle).bold()
-                    Spacer()
-                }
+    /// 常驻底部操作栏：主按钮永远可见，避免主次不清
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            if !progressText.isEmpty {
+                Text(progressText)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .listRowBackground(Color.clear)
-            .disabled(!canPrint)
-
-            if mode == "standard" && files.count == 1 && !duplexAwaiting {
-                Button("手动双面（奇数正序 → 偶数倒序）") {
-                    startDuplex()
-                }
-                .disabled(busy)
+            if !message.isEmpty {
+                Text(message)
+                    .font(.caption)
+                    .foregroundColor(isError ? .red : .green)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if duplexAwaiting {
@@ -229,30 +254,47 @@ struct PrintView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(busy)
+
                 Button("取消剩余部分") {
                     duplexAwaiting = false
                     duplexData = nil
                     message = "已取消，未打印偶数页"
                     isError = false
                 }
+                .font(.footnote)
                 .disabled(busy)
-            }
-
-            if mode != "standard" || singlePDF != nil {
-                Button(mode == "standard" ? "预览" : "仅合并预览") {
-                    previewTapped()
+            } else {
+                Button(action: startPrint) {
+                    HStack {
+                        Spacer()
+                        Text(busy ? "正在提交…" : primaryTitle).bold()
+                        Spacer()
+                    }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(!canPrint)
-            }
 
-            if !progressText.isEmpty {
-                Text(progressText).font(.footnote).foregroundColor(.secondary)
-            }
-            if !message.isEmpty {
-                Text(message).font(.footnote).foregroundColor(isError ? .red : .green)
+                HStack(spacing: 20) {
+                    if mode == "standard" && files.count == 1 {
+                        Button("手动双面打印") { startDuplex() }
+                            .disabled(busy)
+                    }
+                    if mode != "standard" || singlePDF != nil {
+                        Button(mode == "standard" ? "预览" : "仅合并预览") { previewTapped() }
+                            .disabled(!canPrint)
+                    }
+                }
+                .font(.footnote)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background(Material.bar)
     }
 
     private var primaryTitle: String {
