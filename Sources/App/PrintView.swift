@@ -65,6 +65,9 @@ struct PrintView: View {
 
                 printerSection
                 Section {
+                    NavigationLink(destination: CertView()) {
+                        Label("证件照打印（按真实尺寸）", systemImage: "person.text.rectangle")
+                    }
                     NavigationLink(destination: A3SplitView()) {
                         Label("A3 分割 A4 / 自由分割", systemImage: "scissors")
                     }
