@@ -3,8 +3,9 @@ import UniformTypeIdentifiers
 
 struct PrintView: View {
     @AppStorage("server") private var server = ""
-    @AppStorage("token") private var token = ""
-    @AppStorage("printer") private var printer = "M1213nf"
+    @AppStorage("username") private var username = "admin"
+    @AppStorage("password") private var password = ""
+    @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @State private var options = PrintOptions()
     @State private var showPicker = false
@@ -46,10 +47,10 @@ struct PrintView: View {
                             Spacer()
                         }
                     }
-                    .disabled(busy || pickedURL == nil || server.isEmpty || token.isEmpty)
+                    .disabled(busy || pickedURL == nil || server.isEmpty || password.isEmpty)
 
-                    if server.isEmpty || token.isEmpty {
-                        Text("请先在「设置」里填写服务器地址和访问令牌")
+                    if server.isEmpty || password.isEmpty {
+                        Text("请先在「设置」里填写 1180 地址、用户名和密码")
                             .font(.footnote)
                             .foregroundColor(.secondary)
                     }
@@ -100,16 +101,14 @@ struct PrintView: View {
         busy = true
         message = ""
         isError = false
-        let cfg = ServerConfig(baseURL: server, token: token, printer: printer)
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
         let opts = options
         Task { @MainActor in
             do {
-                let r = try await APIClient.print(cfg: cfg, fileURL: file, options: opts)
-                var text = "已提交 \(r.job ?? "")"
+                let r = try await APIClient.print(cfg, fileURL: file, options: opts)
+                var text = "已提交"
+                if let job = r.jobId, !job.isEmpty { text += "：\(job)" }
                 if let pages = r.pages { text += "，共 \(pages) 页" }
-                if let kept = r.kept, !kept.isEmpty {
-                    text += "，实际页 \(kept.map(String.init).joined(separator: ","))"
-                }
                 message = text
                 isError = false
             } catch {
