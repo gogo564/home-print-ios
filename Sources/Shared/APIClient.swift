@@ -17,11 +17,12 @@ enum APIClient {
         return URL(string: base + path)
     }
 
-    private static func mimeType(for ext: String) -> String {
+    static func mimeType(for ext: String) -> String {
         switch ext.lowercased() {
         case "pdf": return "application/pdf"
         case "jpg", "jpeg": return "image/jpeg"
         case "png": return "image/png"
+        case "heic": return "image/heic"
         case "doc": return "application/msword"
         case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         case "xls": return "application/vnd.ms-excel"
@@ -33,12 +34,15 @@ enum APIClient {
         }
     }
 
-    private static func multipart(boundary: String,
-                                  fields: [(String, String)],
-                                  fileField: String,
-                                  filename: String,
-                                  fileMime: String,
-                                  fileData: Data) -> Data {
+    struct UploadFile {
+        let name: String
+        let mime: String
+        let data: Data
+    }
+
+    static func multipart(boundary: String,
+                          fields: [(String, String)],
+                          files: [(String, UploadFile)]) -> Data {
         var body = Data()
         func write(_ s: String) { if let d = s.data(using: .utf8) { body.append(d) } }
         for (k, v) in fields {
@@ -47,11 +51,13 @@ enum APIClient {
             write(v)
             write("\r\n")
         }
-        write("--\(boundary)\r\n")
-        write("Content-Disposition: form-data; name=\"\(fileField)\"; filename=\"\(filename)\"\r\n")
-        write("Content-Type: \(fileMime)\r\n\r\n")
-        body.append(fileData)
-        write("\r\n")
+        for (field, f) in files {
+            write("--\(boundary)\r\n")
+            write("Content-Disposition: form-data; name=\"\(field)\"; filename=\"\(f.name)\"\r\n")
+            write("Content-Type: \(f.mime)\r\n\r\n")
+            body.append(f.data)
+            write("\r\n")
+        }
         write("--\(boundary)--\r\n")
         return body
     }
@@ -106,44 +112,87 @@ enum APIClient {
         return list
     }
 
+    // MARK: - 合并（发票 / 身份证）
+
+    static func compose(_ cfg: ServerConfig,
+                        mode: String,
+                        paper: String?,
+                        files: [UploadFile]) async throws -> Data {
+        guard let u = url(cfg, "/api/compose") else { throw APIError.badURL }
+        var fields: [(String, String)] = [("mode", mode)]
+        if let paper = paper { fields.append(("paper", paper)) }
+        let boundary = "----CW" + UUID().uuidString
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = multipart(boundary: boundary,
+                                 fields: fields,
+                                 files: files.map { ("files", $0) })
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 {
+            try await login(cfg)
+            return try await compose(cfg, mode: mode, paper: paper, files: files)
+        }
+        guard code == 200, !data.isEmpty else {
+            throw APIError.server("合并失败（HTTP \(code)）")
+        }
+        return data
+    }
+
     // MARK: - 打印
 
     static func print(_ cfg: ServerConfig, fileURL: URL, options: PrintOptions) async throws -> CWPrintResult {
         try await ensureLogin(cfg)
-
         var data = try Data(contentsOf: fileURL)
         var name = fileURL.lastPathComponent
-        var ext = fileURL.pathExtension
-
+        let ext = fileURL.pathExtension
         if ext.lowercased() != "pdf" {
-            guard let cu = url(cfg, "/api/convert") else { throw APIError.badURL }
-            let boundary = "----CW" + UUID().uuidString
-            var req = URLRequest(url: cu)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 300
-            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            req.httpBody = multipart(boundary: boundary,
-                                     fields: [("orientation", options.orientation),
-                                              ("paper_size", options.paperSize)],
-                                     fileField: "file",
-                                     filename: name,
-                                     fileMime: mimeType(for: ext),
-                                     fileData: data)
-            let (out, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if code == 401 {
-                try await login(cfg)
-                return try await print(cfg, fileURL: fileURL, options: options)
-            }
-            guard code == 200, !out.isEmpty else {
-                throw APIError.server("文档转换失败（HTTP \(code)）")
-            }
-            data = out
+            data = try await convert(cfg, data: data, filename: name, ext: ext,
+                                     orientation: options.orientation, paper: options.paperSize)
             name = (name as NSString).deletingPathExtension + ".pdf"
-            ext = "pdf"
         }
+        return try await submitPrint(cfg, data: data, filename: name, options: options)
+    }
 
-        guard let pu = url(cfg, "/api/print") else { throw APIError.badURL }
+    static func printPDF(_ cfg: ServerConfig, data: Data, filename: String, options: PrintOptions) async throws -> CWPrintResult {
+        try await ensureLogin(cfg)
+        return try await submitPrint(cfg, data: data, filename: filename, options: options)
+    }
+
+    static func convert(_ cfg: ServerConfig,
+                        data: Data,
+                        filename: String,
+                        ext: String,
+                        orientation: String,
+                        paper: String) async throws -> Data {
+        guard let u = url(cfg, "/api/convert") else { throw APIError.badURL }
+        let boundary = "----CW" + UUID().uuidString
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.httpBody = multipart(boundary: boundary,
+                                 fields: [("orientation", orientation), ("paper_size", paper)],
+                                 files: [("file", UploadFile(name: filename, mime: mimeType(for: ext), data: data))])
+        let (out, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 {
+            try await login(cfg)
+            return try await convert(cfg, data: data, filename: filename, ext: ext, orientation: orientation, paper: paper)
+        }
+        guard code == 200, !out.isEmpty else {
+            throw APIError.server("文档转换失败（HTTP \(code)）")
+        }
+        return out
+    }
+
+    private static func submitPrint(_ cfg: ServerConfig,
+                                    data: Data,
+                                    filename: String,
+                                    options: PrintOptions) async throws -> CWPrintResult {
+        guard let u = url(cfg, "/api/print") else { throw APIError.badURL }
         var fields: [(String, String)] = [
             ("printer", cfg.printerURI),
             ("copies", String(options.copies)),
@@ -160,23 +209,20 @@ enum APIClient {
         if options.mirror { fields.append(("mirror", "true")) }
 
         let boundary = "----CW" + UUID().uuidString
-        var req = URLRequest(url: pu)
+        var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.timeoutInterval = 300
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.httpBody = multipart(boundary: boundary,
                                  fields: fields,
-                                 fileField: "file",
-                                 filename: name,
-                                 fileMime: mimeType(for: ext),
-                                 fileData: data)
+                                 files: [("file", UploadFile(name: filename, mime: "application/pdf", data: data))])
 
         let (out, resp) = try await URLSession.shared.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 {
             try await login(cfg)
-            return try await print(cfg, fileURL: fileURL, options: options)
+            return try await submitPrint(cfg, data: data, filename: filename, options: options)
         }
         guard code == 200, let result = try? JSONDecoder().decode(CWPrintResult.self, from: out) else {
             let text = String(data: out, encoding: .utf8) ?? ""
@@ -185,7 +231,7 @@ enum APIClient {
         return result
     }
 
-    // MARK: - 打印记录
+    // MARK: - 记录
 
     static func records(_ cfg: ServerConfig) async throws -> [CWRecord] {
         guard let u = url(cfg, "/api/print-records") else { throw APIError.badURL }
@@ -200,20 +246,5 @@ enum APIClient {
             throw APIError.decode
         }
         return list
-    }
-
-    static func session(_ cfg: ServerConfig) async throws -> CWSession {
-        guard let u = url(cfg, "/api/session") else { throw APIError.badURL }
-        var req = URLRequest(url: u)
-        req.timeoutInterval = 20
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        if (resp as? HTTPURLResponse)?.statusCode == 401 {
-            try await login(cfg)
-            return try await session(cfg)
-        }
-        guard let s = try? JSONDecoder().decode(CWSession.self, from: data) else {
-            throw APIError.decode
-        }
-        return s
     }
 }
