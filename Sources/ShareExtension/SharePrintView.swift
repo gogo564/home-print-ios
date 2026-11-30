@@ -4,7 +4,7 @@ struct SharePrintView: View {
     let fileURL: URL
     var onClose: () -> Void
 
-    @AppStorage("server") private var server = ""
+    @AppStorage("server") private var server = "192.168.1.85:1180"
     @AppStorage("username") private var username = "admin"
     @AppStorage("password") private var password = ""
     @AppStorage("printerURI") private var printerURI = "http://localhost:631/printers/M1213nf"
@@ -59,7 +59,7 @@ struct SharePrintView: View {
                     Button("完成") { onClose() }
                 }
             }
-            .navigationTitle("家悦打印")
+            .navigationTitle("云打印")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
