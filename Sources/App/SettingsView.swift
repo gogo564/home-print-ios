@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var testMessage = ""
     @State private var testOK = false
     @State private var printers: [CWPrinter] = []
+    @State private var version = ""
 
     var body: some View {
         NavigationView {
@@ -58,14 +59,35 @@ struct SettingsView: View {
                     }
                 }
 
+                Section(header: Text("系统")) {
+                    NavigationLink(destination: AdminView()) {
+                        Label("管理（记录保留 / 用户）", systemImage: "gearshape.2")
+                    }
+                    HStack {
+                        Text("服务端版本")
+                        Spacer()
+                        Text(version.isEmpty ? "—" : version)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
                 Section(header: Text("说明")) {
-                    Text("· 分享：微信里打开文件 → 右上角「…」→ 用其他应用打开 → 家悦打印")
-                    Text("· 全部页 / 奇数页 / 偶数页 / 倒序、单双面、份数、纸张均调用 1180 网页端同一套参数")
-                    Text("· 这台打印机不支持自动双面时，双面选项会按长边翻页排版，仍需手动翻纸")
+                    Text("· 分享：微信里打开文件 → 右上角「…」→ 用其他应用打开 → 云打印")
+                    Text("· 参数与 1180 网页端一致：份数、彩色、单双面、奇偶页与倒序、页码范围、纸张、方向、缩放、镜像")
+                    Text("· 可一次添加多个文件批量打印")
                 }
                 .font(.footnote)
             }
             .navigationTitle("设置")
+            .onAppear { loadVersion() }
+        }
+    }
+
+    private func loadVersion() {
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
+        guard cfg.isValid else { return }
+        Task { @MainActor in
+            version = (try? await APIClient.version(cfg)) ?? ""
         }
     }
 
@@ -78,16 +100,12 @@ struct SettingsView: View {
                 try await APIClient.ensureLogin(cfg)
                 let list = try await APIClient.printers(cfg)
                 printers = list
-                if let first = list.first, printerURI.isEmpty {
+                if !list.contains(where: { $0.uri == printerURI }), let first = list.first {
                     printerURI = first.uri
                 }
-                if list.contains(where: { $0.uri == printerURI }) || list.isEmpty {
-                    testOK = true
-                    testMessage = "登录成功，发现 \(list.count) 台打印机"
-                } else {
-                    testOK = true
-                    testMessage = "登录成功，发现 \(list.count) 台打印机（请选择打印机）"
-                }
+                testOK = true
+                testMessage = "登录成功，发现 \(list.count) 台打印机"
+                version = (try? await APIClient.version(cfg)) ?? ""
             } catch {
                 testOK = false
                 testMessage = error.localizedDescription
