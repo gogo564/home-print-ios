@@ -110,6 +110,7 @@ struct A3SplitView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(SecondaryActionButtonStyle())
                 .disabled(!canPrint)
 
                 if let image = previewImage {
@@ -133,6 +134,8 @@ struct A3SplitView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(!canPrint)
 
                 if !message.isEmpty {

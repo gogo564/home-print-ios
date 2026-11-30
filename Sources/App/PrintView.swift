@@ -223,7 +223,14 @@ struct PrintView: View {
             HStack {
                 Text("打印机 \(printerName)")
                 Spacer()
-                Button("刷新") { loadInfo() }.font(.caption)
+                Button {
+                    loadInfo()
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .tapTarget()
             }
         }
     }
@@ -264,7 +271,7 @@ struct PrintView: View {
                     message = "已取消，未打印偶数页"
                     isError = false
                 }
-                .font(.footnote)
+                .buttonStyle(SecondaryActionButtonStyle())
                 .disabled(busy)
             } else {
                 Button(action: startPrint) {
@@ -278,17 +285,18 @@ struct PrintView: View {
                 .controlSize(.large)
                 .disabled(!canPrint)
 
-                HStack(spacing: 20) {
+                HStack(spacing: 12) {
                     if mode == "standard" && files.count == 1 {
                         Button("手动双面打印") { startDuplex() }
+                            .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(busy)
                     }
                     if mode != "standard" || singlePDF != nil {
                         Button(mode == "standard" ? "预览" : "仅合并预览") { previewTapped() }
+                            .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(!canPrint)
                     }
                 }
-                .font(.footnote)
             }
         }
         .padding(.horizontal, 16)

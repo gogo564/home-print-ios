@@ -162,7 +162,7 @@ struct CertView: View {
                     }
                     if front != nil && back != nil {
                         Button("对调正反面") { swapSides() }
-                            .font(.caption)
+                            .buttonStyle(SecondaryActionButtonStyle())
                     }
                 } else if let front = front {
                     Image(uiImage: front)
@@ -170,13 +170,14 @@ struct CertView: View {
                         .scaledToFit()
                         .frame(maxHeight: 160)
                         .frame(maxWidth: .infinity)
-                    HStack(spacing: 20) {
+                    HStack(spacing: 12) {
                         Button("旋转 90°") { rotate(.front) }
+                            .buttonStyle(SecondaryActionButtonStyle())
                         if rawFront != nil {
                             Button("调整边缘") { reopenCrop(.front) }
+                                .buttonStyle(SecondaryActionButtonStyle())
                         }
                     }
-                    .font(.caption)
                 }
             }
 
@@ -206,6 +207,7 @@ struct CertView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(SecondaryActionButtonStyle())
                 .disabled(!canPrint)
 
                 if let image = previewImage {
@@ -229,6 +231,8 @@ struct CertView: View {
                         Spacer()
                     }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(!canPrint)
 
                 if !message.isEmpty {
@@ -276,21 +280,24 @@ struct CertView: View {
     private func sideColumn(title: String, side: Side, image: UIImage?) -> some View {
         VStack(spacing: 6) {
             thumb(image, title: title)
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
                 Button {
                     rotate(side)
                 } label: {
                     Image(systemName: "rotate.right")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(image == nil)
                 Button {
                     reopenCrop(side)
                 } label: {
                     Image(systemName: "crop")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(rawImage(side) == nil)
             }
-            .font(.system(size: 15))
             .buttonStyle(.borderless)
         }
     }

@@ -34,7 +34,14 @@ struct HomeView: View {
                     HStack {
                         Text(printerName)
                         Spacer()
-                        Button("刷新") { loadInfo() }.font(.caption)
+                        Button {
+                            loadInfo()
+                        } label: {
+                            Label("刷新", systemImage: "arrow.clockwise")
+                                .font(.subheadline)
+                        }
+                        .buttonStyle(.borderless)
+                        .tapTarget()
                     }
                 }
 

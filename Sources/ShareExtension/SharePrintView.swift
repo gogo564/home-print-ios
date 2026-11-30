@@ -63,12 +63,15 @@ struct SharePrintView: View {
                             Spacer()
                         }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .disabled(busy || server.isEmpty || password.isEmpty)
 
                     if !duplexAwaiting {
                         Button("手动双面（奇数正序 → 偶数倒序）") {
                             startDuplex()
                         }
+                        .buttonStyle(SecondaryActionButtonStyle())
                         .disabled(busy || server.isEmpty || password.isEmpty)
                     } else {
                         Button {
@@ -80,6 +83,8 @@ struct SharePrintView: View {
                                 Spacer()
                             }
                         }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                         .disabled(busy)
                         Button("取消剩余部分") {
                             duplexAwaiting = false
@@ -87,6 +92,7 @@ struct SharePrintView: View {
                             message = "已取消，未打印偶数页"
                             isError = false
                         }
+                        .buttonStyle(SecondaryActionButtonStyle())
                         .disabled(busy)
                     }
 
@@ -105,6 +111,7 @@ struct SharePrintView: View {
 
                 Section {
                     Button("完成") { onClose() }
+                        .buttonStyle(SecondaryActionButtonStyle())
                 }
             }
             .navigationTitle("云打印")
