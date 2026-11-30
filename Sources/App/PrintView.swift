@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PrintView: View {
+    @EnvironmentObject private var inbox: Inbox
     @AppStorage("server") private var server = ""
     @AppStorage("username") private var username = "admin"
     @AppStorage("password") private var password = ""
@@ -97,11 +98,15 @@ struct PrintView: View {
                 }
             }
             .onAppear {
+                consumeInbox()
                 guard cfg.isValid, !password.isEmpty else { return }
                 Task { @MainActor in
                     try? await APIClient.ensureLogin(cfg)
                     loadInfo()
                 }
+            }
+            .onChange(of: inbox.pending.count) { _ in
+                consumeInbox()
             }
         }
     }
@@ -280,6 +285,13 @@ struct PrintView: View {
         }
         message = ""
         isError = false
+    }
+
+    private func consumeInbox() {
+        let urls = inbox.takeAll()
+        if !urls.isEmpty {
+            appendFiles(urls)
+        }
     }
 
     private func loadInfo() {
