@@ -212,6 +212,20 @@ enum APIClient {
         return try await submitPrint(cfg, data: data, filename: filename, options: options)
     }
 
+    /// 仅准备 PDF（需要时先转换），供手动双面等需要同一份文档多次提交的场景
+    static func preparePDF(_ cfg: ServerConfig, fileURL: URL, options: PrintOptions) async throws -> (Data, String) {
+        try await ensureLogin(cfg)
+        var data = try Data(contentsOf: fileURL)
+        var name = fileURL.lastPathComponent
+        let ext = fileURL.pathExtension
+        if ext.lowercased() != "pdf" {
+            data = try await convert(cfg, data: data, filename: name, ext: ext,
+                                     orientation: options.orientation, paper: options.paperSize)
+            name = (name as NSString).deletingPathExtension + ".pdf"
+        }
+        return (data, name)
+    }
+
     static func convert(_ cfg: ServerConfig,
                         data: Data,
                         filename: String,
