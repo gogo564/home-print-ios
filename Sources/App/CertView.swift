@@ -1,6 +1,9 @@
 import SwiftUI
 import PhotosUI
 import PDFKit
+import Vision
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 /// 证件照模板：按真实物理尺寸排版打印（1mm = 72/25.4 pt）
 struct CertTemplate: Identifiable {
@@ -38,6 +41,7 @@ struct CertView: View {
     @State private var showPicker = false
     @State private var previewItem: PreviewItem?
     @State private var previewImage: UIImage?
+    @State private var note = ""
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
@@ -94,7 +98,8 @@ struct CertView: View {
                 }
             }
 
-            Section(header: Text(template.needsBack ? "照片（一次选两张：第 1 张正面、第 2 张反面）" : "照片")) {
+            Section(header: Text(template.needsBack ? "照片（一次选两张：第 1 张正面、第 2 张反面）" : "照片"),
+                    footer: Text(note)) {
                 Button {
                     showPicker = true
                 } label: {
@@ -106,9 +111,27 @@ struct CertView: View {
                 }
 
                 if template.needsBack {
-                    HStack(spacing: 12) {
-                        thumb(front, title: "正面")
-                        thumb(back, title: "反面")
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 6) {
+                            thumb(front, title: "正面")
+                            Button("旋转 90°") {
+                                front = front.map(CertImage.rotated)
+                                refreshPreview()
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                            .disabled(front == nil)
+                        }
+                        VStack(spacing: 6) {
+                            thumb(back, title: "反面")
+                            Button("旋转 90°") {
+                                back = back.map(CertImage.rotated)
+                                refreshPreview()
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                            .disabled(back == nil)
+                        }
                         if front != nil && back != nil {
                             Button("对调") {
                                 let tmp = front
@@ -125,6 +148,11 @@ struct CertView: View {
                         .scaledToFit()
                         .frame(maxHeight: 160)
                         .frame(maxWidth: .infinity)
+                    Button("旋转 90°") {
+                        self.front = CertImage.rotated(front)
+                        refreshPreview()
+                    }
+                    .font(.caption)
                 }
             }
 
@@ -179,13 +207,7 @@ struct CertView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showPicker) {
             MultiPhotoPicker(limit: template.needsBack ? 2 : 1) { images in
-                if template.needsBack {
-                    front = images.first
-                    back = images.count > 1 ? images[1] : nil
-                } else {
-                    front = images.first
-                }
-                refreshPreview()
+                applyPicked(images)
             }
         }
         .sheet(item: $previewItem) { item in
@@ -198,6 +220,27 @@ struct CertView: View {
                             Button("完成") { previewItem = nil }
                         }
                     }
+            }
+        }
+    }
+
+    private func applyPicked(_ images: [UIImage]) {
+        guard !images.isEmpty else { return }
+        note = "正在识别证件边缘…"
+        let needsBack = template.needsBack
+        DispatchQueue.global(qos: .userInitiated).async {
+            var results: [(UIImage, Bool)] = []
+            for img in images { results.append(CertImage.prepare(img)) }
+            DispatchQueue.main.async {
+                if needsBack {
+                    front = results.first?.0
+                    back = results.count > 1 ? results[1].0 : nil
+                } else {
+                    front = results.first?.0
+                }
+                let missed = results.contains { !$0.1 }
+                note = missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正"
+                refreshPreview()
             }
         }
     }
@@ -366,6 +409,69 @@ enum CertLayout {
         let h = ih * scale
         img.draw(in: CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h))
         ctx.restoreGState()
+    }
+}
+
+/// 证件照片预处理：先纠正 EXIF 方向，再用 Vision 找证件四角做透视校正（自动裁边 + 转正）
+enum CertImage {
+    private static let ciContext = CIContext()
+
+    static func prepare(_ image: UIImage) -> (UIImage, Bool) {
+        let base = normalized(image)
+        if let corrected = detectAndCorrect(base) { return (corrected, true) }
+        return (base, false)
+    }
+
+    static func rotated(_ image: UIImage) -> UIImage {
+        let size = CGSize(width: image.size.height, height: image.size.width)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { c in
+            let g = c.cgContext
+            g.translateBy(x: size.width / 2, y: size.height / 2)
+            g.rotate(by: .pi / 2)
+            image.draw(in: CGRect(x: -image.size.width / 2,
+                                  y: -image.size.height / 2,
+                                  width: image.size.width,
+                                  height: image.size.height))
+        }
+    }
+
+    private static func normalized(_ image: UIImage) -> UIImage {
+        if image.imageOrientation == .up { return image }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    private static func detectAndCorrect(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
+        let request = VNDetectRectanglesRequest()
+        request.maximumObservations = 1
+        request.minimumConfidence = 0.5
+        request.minimumAspectRatio = 0.5
+        request.maximumAspectRatio = 1.0
+        request.quadratureTolerance = 40
+        request.minimumSize = 0.1
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        try? handler.perform([request])
+        guard let obs = request.results?.first else { return nil }
+        let ci = CIImage(cgImage: cg)
+        let w = ci.extent.width
+        let h = ci.extent.height
+        // Vision 坐标原点在左下，与 CIImage 一致
+        func p(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * w, y: point.y * h) }
+        let filter = CIFilter.perspectiveCorrection()
+        filter.inputImage = ci
+        filter.topLeft = p(obs.topLeft)
+        filter.topRight = p(obs.topRight)
+        filter.bottomLeft = p(obs.bottomLeft)
+        filter.bottomRight = p(obs.bottomRight)
+        guard let output = filter.outputImage,
+              let outCG = ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: outCG, scale: image.scale, orientation: .up)
     }
 }
 
