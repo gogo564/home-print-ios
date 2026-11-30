@@ -13,6 +13,7 @@ struct SharePrintView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
+    @State private var showCreds = false
 
     var body: some View {
         NavigationView {
@@ -23,8 +24,8 @@ struct SharePrintView: View {
                         .truncationMode(.middle)
                 }
 
-                if server.isEmpty || password.isEmpty {
-                    Section(header: Text("首次使用：填写 1180 登录信息")) {
+                Section {
+                    DisclosureGroup(isExpanded: $showCreds) {
                         TextField("地址，如 192.168.1.85:1180", text: $server)
                             .keyboardType(.URL)
                             .autocapitalization(.none)
@@ -33,7 +34,19 @@ struct SharePrintView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                         SecureField("密码", text: $password)
+                    } label: {
+                        HStack {
+                            Text("登录信息")
+                            Spacer()
+                            Text("\(server) · \(username)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
+                } header: {
+                    Text("1180 服务")
+                } footer: {
+                    Text("分享扩展的登录信息与主 App 分开保存，首次使用需在此填写，账号密码与主 App 一致。")
                 }
 
                 OptionsEditor(options: $options)
@@ -61,6 +74,11 @@ struct SharePrintView: View {
             }
             .navigationTitle("云打印")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if server.isEmpty || password.isEmpty {
+                    showCreds = true
+                }
+            }
         }
     }
 
@@ -79,7 +97,13 @@ struct SharePrintView: View {
                 message = text
                 isError = false
             } catch {
-                message = error.localizedDescription
+                let raw = error.localizedDescription
+                if raw.lowercased().contains("credential") {
+                    message = "用户名或密码错误，请展开「登录信息」修改后重试"
+                    showCreds = true
+                } else {
+                    message = raw
+                }
                 isError = true
             }
             busy = false

@@ -116,7 +116,7 @@ enum APIClient {
         req.timeoutInterval = 30
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "username": cfg.username,
+            "username": cfg.username.trimmingCharacters(in: .whitespacesAndNewlines),
             "password": cfg.password
         ])
         let (data, resp) = try await URLSession.shared.data(for: req)
