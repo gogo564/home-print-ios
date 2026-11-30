@@ -14,8 +14,8 @@ struct ContentView: View {
         TabView {
             PrintView()
                 .tabItem { Label("打印", systemImage: "printer") }
-            QueueView()
-                .tabItem { Label("队列", systemImage: "list.bullet.rectangle") }
+            RecordsView()
+                .tabItem { Label("记录", systemImage: "clock.arrow.circlepath") }
             SettingsView()
                 .tabItem { Label("设置", systemImage: "gearshape") }
         }
