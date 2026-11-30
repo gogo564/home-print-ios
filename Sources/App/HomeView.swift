@@ -7,7 +7,6 @@ struct HomeView: View {
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @State private var info: PrinterInfo?
-    @State private var showSettings = false
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -58,18 +57,6 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("云打印")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                }
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-            }
             .onAppear {
                 guard cfg.isValid, !password.isEmpty else { return }
                 Task { @MainActor in
