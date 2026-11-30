@@ -130,27 +130,42 @@ struct PrintView: View {
 
     private var filesSection: some View {
         Section(header: Text(mode == "invoice" ? "发票文件（可多选，自动合并）" : "文件")) {
-            Button(action: { showPicker = true }) {
-                HStack {
-                    Image(systemName: "doc.badge.plus")
-                    Text("添加文件（PDF / 图片 / Office）")
-                    Spacer()
-                    Text("\(files.count) 个").foregroundColor(.secondary)
+            if files.isEmpty {
+                Button(action: { showPicker = true }) {
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc.badge.plus")
+                            .font(.system(size: 28))
+                        Text("添加文件").font(.headline)
+                        Text("PDF / 图片 / Office，可多选")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
                 }
-            }
-            ForEach(files) { f in
-                HStack {
-                    Image(systemName: "doc")
-                    Text(f.url.lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Text(sizeText(f.url))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+            } else {
+                Button(action: { showPicker = true }) {
+                    HStack {
+                        Image(systemName: "doc.badge.plus")
+                        Text("继续添加")
+                        Spacer()
+                        Text("共 \(files.count) 个").foregroundColor(.secondary)
+                    }
                 }
+                ForEach(files) { f in
+                    HStack {
+                        Image(systemName: "doc")
+                        Text(f.url.lastPathComponent)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(sizeText(f.url))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .onDelete { files.remove(atOffsets: $0) }
             }
-            .onDelete { files.remove(atOffsets: $0) }
         }
     }
 
@@ -192,6 +207,9 @@ struct PrintView: View {
                     Spacer()
                 }
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .listRowBackground(Color.clear)
             .disabled(!canPrint)
 
             if mode == "standard" && files.count == 1 && !duplexAwaiting {
