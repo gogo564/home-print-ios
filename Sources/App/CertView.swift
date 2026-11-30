@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import PDFKit
 
 /// 证件照模板：按真实物理尺寸排版打印（1mm = 72/25.4 pt）
 struct CertTemplate: Identifiable {
@@ -35,6 +36,8 @@ struct CertView: View {
     @State private var customW = "85.6"
     @State private var customH = "54"
     @State private var showPicker = false
+    @State private var previewItem: PreviewItem?
+    @State private var previewImage: UIImage?
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
@@ -73,6 +76,7 @@ struct CertView: View {
                 .onChange(of: templateId) { _ in
                     front = nil
                     back = nil
+                    previewImage = nil
                     copies = template.defaultCopies
                 }
 
@@ -80,10 +84,12 @@ struct CertView: View {
                     HStack {
                         Text("宽(mm)")
                         TextField("85.6", text: $customW).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .onChange(of: customW) { _ in refreshPreview() }
                     }
                     HStack {
                         Text("高(mm)")
                         TextField("54", text: $customH).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .onChange(of: customH) { _ in refreshPreview() }
                     }
                 }
             }
@@ -108,6 +114,7 @@ struct CertView: View {
                                 let tmp = front
                                 front = back
                                 back = tmp
+                                refreshPreview()
                             }
                             .buttonStyle(.borderless)
                         }
@@ -123,11 +130,35 @@ struct CertView: View {
 
             Section {
                 Stepper("份数：\(copies)", value: $copies, in: 1...24)
+                    .onChange(of: copies) { _ in refreshPreview() }
             } footer: {
                 Text("卡片类按真实尺寸平铺，照片类自动裁剪填满；超过一页会自动分页")
             }
 
             Section {
+                Button {
+                    previewTapped()
+                } label: {
+                    HStack {
+                        Image(systemName: "eye")
+                        Text("预览排版")
+                        Spacer()
+                    }
+                }
+                .disabled(!canPrint)
+
+                if let image = previewImage {
+                    Button {
+                        previewTapped()
+                    } label: {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxHeight: 240)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+
                 Button {
                     startPrint()
                 } label: {
@@ -154,7 +185,55 @@ struct CertView: View {
                 } else {
                     front = images.first
                 }
+                refreshPreview()
             }
+        }
+        .sheet(item: $previewItem) { item in
+            NavigationView {
+                PreviewSheet(item: item)
+                    .navigationTitle("排版预览")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarTrailing) {
+                            Button("完成") { previewItem = nil }
+                        }
+                    }
+            }
+        }
+    }
+
+    private func buildPDF() -> Data? {
+        guard let frontImage = front else { return nil }
+        return CertLayout.pdf(front: frontImage,
+                              back: template.needsBack ? back : nil,
+                              sizeMM: sizeMM,
+                              copies: copies,
+                              fill: template.fill)
+    }
+
+    private func previewTapped() {
+        guard let data = buildPDF() else { return }
+        previewItem = PreviewItem(data: data)
+    }
+
+    private func refreshPreview() {
+        guard canPrint, let data = buildPDF(),
+              let doc = PDFDocument(data: data), let page = doc.page(at: 0) else {
+            previewImage = nil
+            return
+        }
+        let bounds = page.bounds(for: .mediaBox)
+        let scale: CGFloat = 2
+        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        previewImage = UIGraphicsImageRenderer(size: size, format: format).image { c in
+            UIColor.white.setFill()
+            c.fill(CGRect(origin: .zero, size: size))
+            let g = c.cgContext
+            g.translateBy(x: 0, y: size.height)
+            g.scaleBy(x: scale, y: -scale)
+            page.draw(with: .mediaBox, to: g)
         }
     }
 
