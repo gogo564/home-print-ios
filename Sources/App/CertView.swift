@@ -43,6 +43,9 @@ struct CertView: View {
     @State private var previewImage: UIImage?
     @State private var note = ""
     @State private var autoCrop = true
+    @State private var enhance = "auto"
+    @State private var rawFront: UIImage?
+    @State private var rawBack: UIImage?
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
@@ -112,9 +115,14 @@ struct CertView: View {
                 }
 
                 Toggle("自动裁边校正", isOn: $autoCrop)
-                    .onChange(of: autoCrop) { _ in
-                        note = autoCrop ? "" : "已关闭自动裁边，使用原图"
-                    }
+                    .onChange(of: autoCrop) { _ in reprocessAll() }
+
+                Picker("增强", selection: $enhance) {
+                    Text("原图").tag("none")
+                    Text("增强").tag("auto")
+                    Text("灰度").tag("gray")
+                }
+                .onChange(of: enhance) { _ in reprocessAll() }
 
                 if template.needsBack {
                     HStack(alignment: .top, spacing: 12) {
@@ -231,15 +239,25 @@ struct CertView: View {
     }
 
     private func applyPicked(_ images: [UIImage]) {
-        guard !images.isEmpty else { return }
-        note = autoCrop ? "正在识别证件边缘…" : ""
+        guard let first = images.first else { return }
+        rawFront = CertImage.normalizedForUse(first)
+        rawBack = images.count > 1 ? CertImage.normalizedForUse(images[1]) : nil
+        reprocessAll()
+    }
+
+    private func reprocessAll() {
+        guard let raw = rawFront else { return }
         let needsBack = template.needsBack
         let ratio = max(sizeMM.width, sizeMM.height) / max(min(sizeMM.width, sizeMM.height), 1)
-        let useCrop = autoCrop
+        let crop = autoCrop
+        let mode = enhance
+        let rawB = rawBack
+        note = crop ? "正在识别证件边缘…" : ""
         DispatchQueue.global(qos: .userInitiated).async {
             var results: [(UIImage, Bool)] = []
-            for img in images {
-                results.append(useCrop ? CertImage.prepare(img, expectedRatio: ratio) : (CertImage.normalizedForUse(img), false))
+            results.append(CertImage.process(raw, expectedRatio: ratio, autoCrop: crop, enhance: mode))
+            if needsBack, let rawB = rawB {
+                results.append(CertImage.process(rawB, expectedRatio: ratio, autoCrop: crop, enhance: mode))
             }
             DispatchQueue.main.async {
                 if needsBack {
@@ -249,7 +267,7 @@ struct CertView: View {
                     front = results.first?.0
                 }
                 let missed = results.contains { !$0.1 }
-                note = useCrop ? (missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正") : "已关闭自动裁边，使用原图"
+                note = crop ? (missed ? "未识别到证件边缘，已使用原图（可手动旋转）" : "已自动裁边校正") : ""
                 refreshPreview()
             }
         }
@@ -426,10 +444,32 @@ enum CertLayout {
 enum CertImage {
     private static let ciContext = CIContext()
 
-    static func prepare(_ image: UIImage, expectedRatio: CGFloat) -> (UIImage, Bool) {
+    static func process(_ image: UIImage, expectedRatio: CGFloat, autoCrop: Bool, enhance: String) -> (UIImage, Bool) {
         let base = normalized(image)
-        if let corrected = detectAndCorrect(base, expectedRatio: expectedRatio) { return (corrected, true) }
-        return (base, false)
+        var out = base
+        var detected = false
+        if autoCrop, let corrected = detectAndCorrect(base, expectedRatio: expectedRatio) {
+            out = corrected
+            detected = true
+        }
+        if enhance != "none" {
+            out = enhanced(out, mode: enhance)
+        }
+        return (out, detected)
+    }
+
+    /// 文档增强：提高对比度、去灰底，灰度模式进一步压制彩色噪点
+    private static func enhanced(_ image: UIImage, mode: String) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let input = CIImage(cgImage: cg)
+        let controls = CIFilter.colorControls()
+        controls.inputImage = input
+        controls.contrast = 1.25
+        controls.brightness = 0.03
+        controls.saturation = mode == "gray" ? 0 : 1.05
+        guard let output = controls.outputImage,
+              let outCG = ciContext.createCGImage(output, from: output.extent) else { return image }
+        return UIImage(cgImage: outCG, scale: image.scale, orientation: .up)
     }
 
     static func normalizedForUse(_ image: UIImage) -> UIImage {
@@ -462,16 +502,29 @@ enum CertImage {
 
     private static func detectAndCorrect(_ image: UIImage, expectedRatio: CGFloat) -> UIImage? {
         guard let cg = image.cgImage else { return nil }
-        let request = VNDetectRectanglesRequest()
-        request.maximumObservations = 1
-        request.minimumConfidence = 0.6
-        request.minimumAspectRatio = 0.5
-        request.maximumAspectRatio = 1.0
-        request.quadratureTolerance = 40
-        request.minimumSize = 0.15
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        try? handler.perform([request])
-        guard let obs = request.results?.first else { return nil }
+        var observation: VNRectangleObservation?
+
+        // 优先使用文档分割（专为扫描设计，比矩形检测稳）
+        let docRequest = VNDetectDocumentSegmentationRequest()
+        if (try? handler.perform([docRequest])) != nil {
+            observation = docRequest.results?.first
+        }
+
+        // 回退到矩形检测
+        if observation == nil {
+            let request = VNDetectRectanglesRequest()
+            request.maximumObservations = 1
+            request.minimumConfidence = 0.6
+            request.minimumAspectRatio = 0.5
+            request.maximumAspectRatio = 1.0
+            request.quadratureTolerance = 40
+            request.minimumSize = 0.15
+            try? handler.perform([request])
+            observation = request.results?.first
+        }
+
+        guard let obs = observation else { return nil }
         // 面积校验：检测框太小说明识别到的是证件内部的图案（例如国徽），弃用
         let box = obs.boundingBox
         let boxArea = box.width * box.height
