@@ -62,6 +62,51 @@ enum APIClient {
         return body
     }
 
+    // MARK: - CSRF / 请求
+
+    /// 登录响应里拿到的 CSRF，Cookie 尚未刷新时兜底使用
+    private static var cachedCSRF: String?
+
+    static func csrfToken(for url: URL) -> String {
+        if let c = HTTPCookieStorage.shared.cookies(for: url)?
+            .first(where: { $0.name == "csrf_token" }), !c.value.isEmpty {
+            return c.value
+        }
+        return cachedCSRF ?? ""
+    }
+
+    private static func parseCSRF(_ header: String) -> String? {
+        guard let r = header.range(of: "csrf_token=") else { return nil }
+        let rest = header[r.upperBound...]
+        let value = rest.prefix(while: { $0 != ";" && $0 != "," })
+        return value.isEmpty ? nil : String(value)
+    }
+
+    /// 所有非 GET 请求自动补 X-CSRF-Token
+    private static func authorized(_ request: URLRequest) -> URLRequest {
+        var req = request
+        guard let url = req.url else { return req }
+        if (req.httpMethod ?? "GET").uppercased() != "GET" {
+            let token = csrfToken(for: url)
+            if !token.isEmpty {
+                req.setValue(token, forHTTPHeaderField: "X-CSRF-Token")
+            }
+        }
+        return req
+    }
+
+    /// 统一发送：自动带 CSRF，遇到 401/403 重新登录后重试一次
+    static func send(_ request: URLRequest, cfg: ServerConfig) async throws -> (Data, Int) {
+        var (data, resp) = try await URLSession.shared.data(for: authorized(request))
+        var code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if (code == 401 || code == 403), request.url?.path != "/api/login" {
+            try await login(cfg)
+            (data, resp) = try await URLSession.shared.data(for: authorized(request))
+            code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        return (data, code)
+    }
+
     // MARK: - 登录
 
     static func login(_ cfg: ServerConfig) async throws {
@@ -83,6 +128,11 @@ enum APIClient {
                 msg = e
             }
             throw APIError.server(msg)
+        }
+        if let http = resp as? HTTPURLResponse,
+           let sc = http.value(forHTTPHeaderField: "Set-Cookie"),
+           let t = parseCSRF(sc) {
+            cachedCSRF = t
         }
     }
 
@@ -129,12 +179,7 @@ enum APIClient {
         req.httpBody = multipart(boundary: boundary,
                                  fields: fields,
                                  files: files.map { ("files", $0) })
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 {
-            try await login(cfg)
-            return try await compose(cfg, mode: mode, paper: paper, files: files)
-        }
+        let (data, code) = try await send(req, cfg: cfg)
         guard code == 200, !data.isEmpty else {
             throw APIError.server("合并失败（HTTP \(code)）")
         }
@@ -182,12 +227,7 @@ enum APIClient {
         req.httpBody = multipart(boundary: boundary,
                                  fields: [("orientation", orientation), ("paper_size", paper)],
                                  files: [("file", UploadFile(name: filename, mime: mimeType(for: ext), data: data))])
-        let (out, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 {
-            try await login(cfg)
-            return try await convert(cfg, data: data, filename: filename, ext: ext, orientation: orientation, paper: paper)
-        }
+        let (out, code) = try await send(req, cfg: cfg)
         guard code == 200, !out.isEmpty else {
             throw APIError.server("文档转换失败（HTTP \(code)）")
         }
@@ -224,12 +264,7 @@ enum APIClient {
                                  fields: fields,
                                  files: [("file", UploadFile(name: filename, mime: "application/pdf", data: data))])
 
-        let (out, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 {
-            try await login(cfg)
-            return try await submitPrint(cfg, data: data, filename: filename, options: options)
-        }
+        let (out, code) = try await send(req, cfg: cfg)
         guard code == 200, let result = try? JSONDecoder().decode(CWPrintResult.self, from: out) else {
             let text = String(data: out, encoding: .utf8) ?? ""
             throw APIError.server("打印失败（HTTP \(code)）" + (text.isEmpty ? "" : "：\(text.prefix(120))"))

@@ -78,16 +78,11 @@ extension APIClient {
     static func updateAdminSettings(_ cfg: ServerConfig, retentionDays: Int) async throws {
         guard let u = url(cfg, "/api/admin/settings") else { throw APIError.badURL }
         var req = URLRequest(url: u)
-        req.httpMethod = "POST"
+        req.httpMethod = "PUT"
         req.timeoutInterval = 30
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["retentionDays": retentionDays])
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 {
-            try await login(cfg)
-            return try await updateAdminSettings(cfg, retentionDays: retentionDays)
-        }
+        let (data, code) = try await send(req, cfg: cfg)
         guard code == 200 else {
             let text = String(data: data, encoding: .utf8) ?? ""
             throw APIError.server("保存失败（HTTP \(code)）" + (text.isEmpty ? "" : "：\(text.prefix(100))"))
