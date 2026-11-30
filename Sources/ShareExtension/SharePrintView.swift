@@ -13,6 +13,10 @@ struct SharePrintView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var isError = false
+    @State private var progressText = ""
+    @State private var duplexAwaiting = false
+    @State private var duplexData: Data?
+    @State private var duplexName = ""
     @State private var showCreds = false
 
     var body: some View {
@@ -61,6 +65,37 @@ struct SharePrintView: View {
                     }
                     .disabled(busy || server.isEmpty || password.isEmpty)
 
+                    if !duplexAwaiting {
+                        Button("手动双面（奇数倒序 + 偶数正序）") {
+                            startDuplex()
+                        }
+                        .disabled(busy || server.isEmpty || password.isEmpty)
+                    } else {
+                        Button {
+                            continueDuplex()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("已翻面，继续打印偶数页").bold()
+                                Spacer()
+                            }
+                        }
+                        .disabled(busy)
+                        Button("取消剩余部分") {
+                            duplexAwaiting = false
+                            duplexData = nil
+                            message = "已取消，未打印偶数页"
+                            isError = false
+                        }
+                        .disabled(busy)
+                    }
+
+                    if !progressText.isEmpty {
+                        Text(progressText)
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+
                     if !message.isEmpty {
                         Text(message)
                             .font(.footnote)
@@ -79,6 +114,65 @@ struct SharePrintView: View {
                     showCreds = true
                 }
             }
+        }
+    }
+
+    private func startDuplex() {
+        message = ""
+        isError = false
+        busy = true
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
+        let opts = options
+        let file = fileURL
+        Task { @MainActor in
+            do {
+                progressText = "正在准备文档…"
+                let (pdf, name) = try await APIClient.preparePDF(cfg, fileURL: file, options: opts)
+                let odd = try PageTools.oddReversedPDF(pdf)
+                progressText = "正在打印奇数页（倒序）…"
+                var oddOptions = opts
+                oddOptions.pageSet = "all"
+                _ = try await APIClient.printPDF(cfg, data: odd, filename: name, options: oddOptions)
+                duplexData = pdf
+                duplexName = name
+                duplexAwaiting = true
+                progressText = ""
+                message = "第一趟已提交（奇数页倒序）。翻面放好纸后点「已翻面，继续打印偶数页」。"
+                isError = false
+            } catch {
+                progressText = ""
+                message = error.localizedDescription
+                isError = true
+            }
+            busy = false
+        }
+    }
+
+    private func continueDuplex() {
+        guard let pdf = duplexData else { return }
+        let name = duplexName.isEmpty ? "duplex.pdf" : duplexName
+        message = ""
+        isError = false
+        busy = true
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
+        let opts = options
+        Task { @MainActor in
+            do {
+                progressText = "正在打印偶数页（正序）…"
+                var evenOptions = opts
+                evenOptions.pageSet = "even"
+                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: evenOptions)
+                duplexAwaiting = false
+                duplexData = nil
+                progressText = ""
+                message = "第二趟已提交：偶数页正序。"
+                isError = false
+            } catch {
+                progressText = ""
+                message = error.localizedDescription
+                isError = true
+            }
+            busy = false
         }
     }
 
