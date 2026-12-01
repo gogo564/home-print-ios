@@ -5,6 +5,9 @@ struct SharePrintView: View {
     var onClose: () -> Void
 
     @AppStorage("server", store: SharedDefaults.store) private var server = "192.168.1.85:1180"
+    @AppStorage("lanServer", store: SharedDefaults.store) private var lanServer = ""
+    @AppStorage("wanServer", store: SharedDefaults.store) private var wanServer = ""
+    @AppStorage("activeZone", store: SharedDefaults.store) private var activeZone = "wan"
     @AppStorage("username", store: SharedDefaults.store) private var username = "admin"
     @AppStorage("password", store: SharedDefaults.store) private var password = ""
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
@@ -30,10 +33,22 @@ struct SharePrintView: View {
 
                 Section {
                     DisclosureGroup(isExpanded: $showCreds) {
-                        TextField("地址，如 192.168.1.85:1180", text: $server)
-                            .keyboardType(.URL)
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
+                        if hasAddressConfigured {
+                            HStack {
+                                Text("当前地址")
+                                Spacer()
+                                Text("\(activeZone == "lan" ? "内网" : "外网") · \(server)")
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        } else {
+                            TextField("地址，如 192.168.1.85:1180", text: $wanServer)
+                                .keyboardType(.URL)
+                                .autocapitalization(.none)
+                                .disableAutocorrection(true)
+                        }
                         TextField("用户名", text: $username)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
@@ -45,12 +60,14 @@ struct SharePrintView: View {
                             Text("\(server) · \(username)")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
                 } header: {
                     Text("1180 服务")
                 } footer: {
-                    Text("与主 App 共用账号（App Group）；如未生效，请先打开一次主 App。")
+                    Text("地址自动在内网/外网间切换，可在主 App 设置里修改。")
                 }
 
                 OptionsEditor(options: $options)
@@ -117,11 +134,18 @@ struct SharePrintView: View {
             .navigationTitle("云打印")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
-                if server.isEmpty || password.isEmpty {
+                EndpointResolver.migrateLegacyIfNeeded()
+                Task { await EndpointResolver.resolve() }
+                if !hasAddressConfigured || password.isEmpty {
                     showCreds = true
                 }
             }
         }
+    }
+
+    private var hasAddressConfigured: Bool {
+        !lanServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        !wanServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func startDuplex() {

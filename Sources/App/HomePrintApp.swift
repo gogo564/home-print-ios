@@ -8,6 +8,8 @@ struct HomePrintApp: App {
     init() {
         HTTPCookieStorage.shared.cookieAcceptPolicy = .always
         SharedDefaults.migrateFromStandardIfNeeded()
+        EndpointResolver.migrateLegacyIfNeeded()
+        Task { await EndpointResolver.resolve() }
     }
 
     var body: some Scene {

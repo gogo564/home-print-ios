@@ -2,10 +2,13 @@ import SwiftUI
 
 struct HomeView: View {
     @AppStorage("server", store: SharedDefaults.store) private var server = ""
+    @AppStorage("lanServer", store: SharedDefaults.store) private var lanServer = ""
+    @AppStorage("activeZone", store: SharedDefaults.store) private var activeZone = "wan"
     @AppStorage("username", store: SharedDefaults.store) private var username = "admin"
     @AppStorage("password", store: SharedDefaults.store) private var password = ""
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var info: PrinterInfo?
 
     private var cfg: ServerConfig {
@@ -26,6 +29,14 @@ struct HomeView: View {
                             .frame(width: 8, height: 8)
                         Text(stateText)
                         Spacer()
+                        if !lanServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(activeZone == "lan" ? "内网" : "外网")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color(.secondarySystemFill)))
+                        }
                         Text("队列 \(info?.queuedJobs ?? 0)")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -64,13 +75,22 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("云打印")
-            .onAppear {
-                guard cfg.isValid, !password.isEmpty else { return }
-                Task { @MainActor in
-                    try? await APIClient.ensureLogin(cfg)
-                    loadInfo()
-                }
+            .onAppear { refreshConnection() }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { refreshConnection() }
             }
+        }
+    }
+
+    /// 先解析内网 / 外网，再登录并取状态
+    private func refreshConnection() {
+        guard !password.isEmpty else { return }
+        Task { @MainActor in
+            let base = await EndpointResolver.resolve()
+            guard !base.isEmpty else { return }
+            let c = ServerConfig(baseURL: base, username: username, password: password, printerURI: printerURI)
+            try? await APIClient.ensureLogin(c)
+            info = try? await APIClient.printerInfo(c, uri: printerURI)
         }
     }
 

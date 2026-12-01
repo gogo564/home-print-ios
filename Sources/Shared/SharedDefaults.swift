@@ -17,7 +17,8 @@ enum SharedDefaults {
         return .standard
     }()
 
-    private static let keys = ["server", "username", "password", "printerURI"]
+    private static let keys = ["server", "username", "password", "printerURI",
+                               "lanServer", "wanServer", "autoSwitch", "activeZone"]
 
     /// 只由主 App 调用：把旧版存在标准 UserDefaults 里的设置迁移到 App Group。
     /// 扩展不参与迁移，避免把扩展里旧的错误密码覆盖到共享存储。
