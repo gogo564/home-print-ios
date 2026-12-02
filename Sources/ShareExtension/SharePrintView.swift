@@ -143,7 +143,7 @@ struct SharePrintView: View {
                         .buttonStyle(SecondaryActionButtonStyle())
                 }
             }
-            .navigationTitle("云打印")
+            .navigationTitle("快速打印")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 EndpointResolver.migrateLegacyIfNeeded()

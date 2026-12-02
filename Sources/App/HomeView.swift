@@ -9,7 +9,9 @@ struct HomeView: View {
     @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = "http://localhost:631/printers/M1213nf"
 
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var inbox: Inbox
     @State private var info: PrinterInfo?
+    @State private var showIncomingPrint = false
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -75,11 +77,35 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("云打印")
-            .onAppear { refreshConnection() }
+            .background(
+                NavigationLink(
+                    destination: PrintView(startMode: "standard", isRoot: false, showModePicker: false),
+                    isActive: $showIncomingPrint
+                ) {
+                    EmptyView()
+                }
+                .hidden()
+            )
+            .onAppear {
+                refreshConnection()
+                openIncomingIfNeeded()
+            }
             .onChange(of: scenePhase) { phase in
-                if phase == .active { refreshConnection() }
+                if phase == .active {
+                    refreshConnection()
+                    openIncomingIfNeeded()
+                }
+            }
+            .onChange(of: inbox.pending.count) { _ in
+                openIncomingIfNeeded()
             }
         }
+    }
+
+    /// 从微信「用其他应用打开」进来时，直接进入文件打印页（PrintView 会自行接收文件）
+    private func openIncomingIfNeeded() {
+        guard !inbox.pending.isEmpty, !showIncomingPrint else { return }
+        showIncomingPrint = true
     }
 
     /// 先解析内网 / 外网，再登录并取状态
