@@ -138,7 +138,7 @@ struct SharePrintView: View {
                     } label: {
                         HStack {
                             Spacer()
-                            Text("在 App 中打印（证件照 / A3 等）")
+                            Text("在 App 中打印")
                             Spacer()
                         }
                     }
