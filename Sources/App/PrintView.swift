@@ -183,16 +183,25 @@ struct PrintView: View {
                 .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
 
                 ForEach(files) { f in
-                    HStack {
-                        Image(systemName: "doc")
-                        Text(f.url.lastPathComponent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        Text(sizeText(f.url))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                    Button {
+                        previewFile(f.url)
+                    } label: {
+                        HStack {
+                            Image(systemName: "doc")
+                            Text(f.url.lastPathComponent)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Image(systemName: "eye")
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                            Text(sizeText(f.url))
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
                     }
+                    .buttonStyle(.plain)
                 }
                 .onDelete { files.remove(atOffsets: $0) }
             }
@@ -291,7 +300,7 @@ struct PrintView: View {
                             .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(busy)
                     }
-                    if mode != "standard" || singlePDF != nil {
+                    if mode != "standard" || singleFile != nil {
                         Button(mode == "standard" ? "预览" : "仅合并预览") { previewTapped() }
                             .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(!canPrint)
@@ -312,9 +321,8 @@ struct PrintView: View {
         }
     }
 
-    private var singlePDF: URL? {
-        guard files.count == 1, let f = files.first, f.url.pathExtension.lowercased() == "pdf" else { return nil }
-        return f.url
+    private var singleFile: SelectedFile? {
+        files.count == 1 ? files.first : nil
     }
 
     // MARK: - 逻辑
@@ -388,15 +396,58 @@ struct PrintView: View {
     }
 
     private func previewTapped() {
-        if mode == "standard" {
-            if let url = singlePDF {
-                previewItem = PreviewItem(url: url)
-            }
-        } else {
+        guard mode == "standard" else {
             message = ""
             isError = false
             busy = true
             composeAndDo(printAfter: false)
+            return
+        }
+        guard let file = singleFile else { return }
+        previewFile(file.url)
+    }
+
+    /// PDF/图片本地预览；Office 等无法本地渲染的文件交给服务端转 PDF，和实际打印效果一致。
+    private func previewFile(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" {
+            previewItem = PreviewItem(url: url)
+            return
+        }
+        if ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff"].contains(ext),
+           let image = UIImage(contentsOfFile: url.path) {
+            previewItem = PreviewItem(image: image)
+            return
+        }
+        previewOffice(url)
+    }
+
+    /// Office 等无法本地渲染的文件交给服务端转 PDF 再预览，和实际打印效果一致。
+    private func previewOffice(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else {
+            message = "无法读取文件"
+            isError = true
+            return
+        }
+        let config = cfg
+        let opts = options
+        let ext = url.pathExtension.lowercased()
+        let name = url.lastPathComponent
+        message = ""
+        isError = false
+        busy = true
+        progressText = "正在转换预览…"
+        Task { @MainActor in
+            do {
+                let pdf = try await APIClient.convert(config, data: data, filename: name, ext: ext,
+                                                      orientation: opts.orientation, paper: opts.paperSize)
+                previewItem = PreviewItem(data: pdf)
+            } catch {
+                message = error.localizedDescription
+                isError = true
+            }
+            progressText = ""
+            busy = false
         }
     }
 
