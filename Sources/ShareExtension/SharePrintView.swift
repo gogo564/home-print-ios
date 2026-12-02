@@ -26,9 +26,21 @@ struct SharePrintView: View {
         NavigationView {
             Form {
                 Section(header: Text("文件")) {
-                    Text(fileURL.lastPathComponent)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+                    NavigationLink(destination: FilePreviewScreen(url: fileURL)) {
+                        HStack(spacing: 12) {
+                            FileThumbnailView(url: fileURL, size: 56)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(fileURL.lastPathComponent)
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                                    .foregroundColor(.primary)
+                                Text(subtitleText)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
 
                 Section {
@@ -146,6 +158,11 @@ struct SharePrintView: View {
     private var hasAddressConfigured: Bool {
         !lanServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
         !wanServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var subtitleText: String {
+        let size = FileInfo.sizeText(fileURL)
+        return size.isEmpty ? "点击预览" : "\(size) · 点击预览"
     }
 
     private func startDuplex() {
