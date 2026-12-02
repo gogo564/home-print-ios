@@ -28,7 +28,9 @@ struct SharePrintView: View {
         NavigationView {
             Form {
                 Section(header: Text("文件")) {
-                    NavigationLink(destination: FilePreviewScreen(url: fileURL)) {
+                    NavigationLink(destination: FilePreviewScreen(url: fileURL,
+                                                                  orientation: options.orientation,
+                                                                  paper: options.paperSize)) {
                         HStack(spacing: 12) {
                             FileThumbnailView(url: fileURL, size: 56)
                             VStack(alignment: .leading, spacing: 4) {

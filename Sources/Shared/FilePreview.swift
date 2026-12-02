@@ -153,10 +153,18 @@ struct FileThumbnailView: View {
 /// 全屏预览页，需放在 NavigationView / NavigationStack 内使用
 struct FilePreviewScreen: View {
     let url: URL
+    var orientation: String = "portrait"
+    var paper: String = "A4"
+
+    @AppStorage("server", store: SharedDefaults.store) private var server = ""
+    @AppStorage("username", store: SharedDefaults.store) private var username = ""
+    @AppStorage("password", store: SharedDefaults.store) private var password = ""
+    @AppStorage("printerURI", store: SharedDefaults.store) private var printerURI = ""
 
     @State private var image: UIImage?
     @State private var pdfDocument: PDFDocument?
     @State private var finished = false
+    @State private var converting = false
 
     private var kind: FilePreviewKind { FilePreviewKind.detect(url) }
 
@@ -185,7 +193,17 @@ struct FilePreviewScreen: View {
                     placeholder
                 }
             case .office, .other:
-                if QLPreviewController.canPreview(url as NSURL) {
+                if let pdfDocument {
+                    PDFKitView(document: pdfDocument)
+                } else if converting || !finished {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在转换预览…")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if QLPreviewController.canPreview(url as NSURL) {
                     QuickLookView(url: url)
                 } else {
                     unavailable
@@ -213,7 +231,35 @@ struct FilePreviewScreen: View {
                 }
             }
         case .office, .other:
+            convertForPreview(target)
+        }
+    }
+
+    private var hasServer: Bool {
+        !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    /// 与打印使用同一套服务端转换，预览效果即出纸效果
+    private func convertForPreview(_ target: URL) {
+        guard hasServer else {
             finished = true
+            return
+        }
+        converting = true
+        let cfg = ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
+        let ext = target.pathExtension.lowercased()
+        let name = target.lastPathComponent
+        Task { @MainActor in
+            defer {
+                converting = false
+                finished = true
+            }
+            guard let data = try? Data(contentsOf: target),
+                  let pdf = try? await APIClient.convert(cfg, data: data, filename: name, ext: ext,
+                                                         orientation: orientation, paper: paper) else {
+                return
+            }
+            pdfDocument = PDFDocument(data: pdf)
         }
     }
 
