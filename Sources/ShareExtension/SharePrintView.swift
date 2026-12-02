@@ -21,6 +21,7 @@ struct SharePrintView: View {
     @State private var duplexData: Data?
     @State private var duplexName = ""
     @State private var showCreds = false
+    @State private var stagedText = ""
 
     var body: some View {
         NavigationView {
@@ -83,6 +84,30 @@ struct SharePrintView: View {
                 }
 
                 OptionsEditor(options: $options)
+
+                Section {
+                    Button {
+                        stageToApp()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("在 App 中打印").bold()
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(SecondaryActionButtonStyle())
+                    .disabled(busy)
+
+                    if !stagedText.isEmpty {
+                        Text(stagedText)
+                            .font(.footnote)
+                            .foregroundColor(.green)
+                    }
+                } header: {
+                    Text("完整功能")
+                } footer: {
+                    Text("交给主 App 可使用证件照、A3 分割等全部工具；保存后需在桌面上打开「云打印」。")
+                }
 
                 Section {
                     Button(action: submit) {
@@ -163,6 +188,18 @@ struct SharePrintView: View {
     private var subtitleText: String {
         let size = FileInfo.sizeText(fileURL)
         return size.isEmpty ? "点击预览" : "\(size) · 点击预览"
+    }
+
+    private func stageToApp() {
+        message = ""
+        isError = false
+        if SharedInbox.stage(fileURL) {
+            stagedText = "已保存到云打印。关闭本页后打开桌面上的「云打印」，会自动进入打印页。"
+        } else {
+            stagedText = ""
+            message = "当前安装方式不支持共享容器，请在主 App 里直接选择文件"
+            isError = true
+        }
     }
 
     private func startDuplex() {

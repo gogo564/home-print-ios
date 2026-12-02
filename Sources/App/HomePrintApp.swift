@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 struct ContentView: View {
     @EnvironmentObject private var inbox: Inbox
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 0
 
     var body: some View {
@@ -66,8 +67,18 @@ struct ContentView: View {
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(2)
         }
+        .onAppear { drainSharedInbox() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { drainSharedInbox() }
+        }
         .onChange(of: inbox.pending.count) { _ in
             if inbox.pending.count > 0 { tab = 0 }
         }
+    }
+
+    /// 取出分享扩展放进 App Group 容器的文件
+    private func drainSharedInbox() {
+        let urls = SharedInbox.takeAll()
+        if !urls.isEmpty { inbox.add(urls) }
     }
 }
