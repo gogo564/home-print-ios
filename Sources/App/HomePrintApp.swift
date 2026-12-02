@@ -9,6 +9,7 @@ struct HomePrintApp: App {
         HTTPCookieStorage.shared.cookieAcceptPolicy = .always
         SharedDefaults.migrateFromStandardIfNeeded()
         EndpointResolver.migrateLegacyIfNeeded()
+        DispatchQueue.global(qos: .utility).async { SharedInbox.cleanupStale() }
         Task { await EndpointResolver.resolve() }
     }
 

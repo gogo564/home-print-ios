@@ -54,4 +54,27 @@ enum SharedInbox {
         }
         return result
     }
+
+    /// 清理共享目录和当前进程临时目录中过期的分享/打印副本，默认 24 小时
+    static func cleanupStale(olderThan interval: TimeInterval = 24 * 3600) {
+        let cutoff = Date().addingTimeInterval(-interval)
+        if let dir = directory {
+            purge(dir, prefixes: nil, before: cutoff)
+        }
+        purge(FileManager.default.temporaryDirectory,
+              prefixes: ["share_", "pending_", "pick_", "split_"],
+              before: cutoff)
+    }
+
+    private static func purge(_ dir: URL, prefixes: [String]?, before cutoff: Date) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        for name in names {
+            if let prefixes, !prefixes.contains(where: { name.hasPrefix($0) }) { continue }
+            let url = dir.appendingPathComponent(name)
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+                  let date = values.contentModificationDate,
+                  date < cutoff else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 }
