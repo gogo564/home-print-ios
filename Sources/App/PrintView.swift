@@ -300,8 +300,8 @@ struct PrintView: View {
                             .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(busy)
                     }
-                    if mode != "standard" || singleFile != nil {
-                        Button(mode == "standard" ? "预览" : "仅合并预览") { previewTapped() }
+                    if mode != "standard" {
+                        Button("仅合并预览") { previewTapped() }
                             .buttonStyle(SecondaryActionButtonStyle())
                             .disabled(!canPrint)
                     }
@@ -319,10 +319,6 @@ struct PrintView: View {
         case "invoice": return "合并并打印"
         default: return "开始打印"
         }
-    }
-
-    private var singleFile: SelectedFile? {
-        files.count == 1 ? files.first : nil
     }
 
     // MARK: - 逻辑
@@ -396,15 +392,10 @@ struct PrintView: View {
     }
 
     private func previewTapped() {
-        guard mode == "standard" else {
-            message = ""
-            isError = false
-            busy = true
-            composeAndDo(printAfter: false)
-            return
-        }
-        guard let file = singleFile else { return }
-        previewFile(file.url)
+        message = ""
+        isError = false
+        busy = true
+        composeAndDo(printAfter: false)
     }
 
     /// PDF/图片本地预览；Office 等无法本地渲染的文件交给服务端转 PDF，和实际打印效果一致。

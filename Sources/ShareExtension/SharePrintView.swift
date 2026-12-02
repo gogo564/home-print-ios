@@ -21,6 +21,7 @@ struct SharePrintView: View {
     @State private var duplexData: Data?
     @State private var duplexName = ""
     @State private var showCreds = false
+    @State private var showAdvanced = false
     @State private var stagedText = ""
 
     var body: some View {
@@ -83,30 +84,30 @@ struct SharePrintView: View {
                     Text("地址自动在内网/外网间切换，可在主 App 设置里修改。")
                 }
 
-                OptionsEditor(options: $options)
-
                 Section {
-                    Button {
-                        stageToApp()
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Text("在 App 中打印").bold()
-                            Spacer()
-                        }
-                    }
-                    .buttonStyle(SecondaryActionButtonStyle())
-                    .disabled(busy)
+                    DisclosureGroup(isExpanded: $showAdvanced) {
+                        OptionsEditor(options: $options, embedded: true)
 
-                    if !stagedText.isEmpty {
-                        Text(stagedText)
-                            .font(.footnote)
-                            .foregroundColor(.green)
+                        Button {
+                            stageToApp()
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Text("在 App 中打印（证件照 / A3 等）")
+                                Spacer()
+                            }
+                        }
+                        .buttonStyle(SecondaryActionButtonStyle())
+                        .disabled(busy)
+
+                        if !stagedText.isEmpty {
+                            Text(stagedText)
+                                .font(.footnote)
+                                .foregroundColor(.green)
+                        }
+                    } label: {
+                        Label("更多设置", systemImage: "slider.horizontal.3")
                     }
-                } header: {
-                    Text("完整功能")
-                } footer: {
-                    Text("交给主 App 可使用证件照、A3 分割等全部工具；保存后需在桌面上打开「云打印」。")
                 }
 
                 Section {
