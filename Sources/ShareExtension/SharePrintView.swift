@@ -87,24 +87,6 @@ struct SharePrintView: View {
                 Section {
                     DisclosureGroup(isExpanded: $showAdvanced) {
                         OptionsEditor(options: $options, embedded: true)
-
-                        Button {
-                            stageToApp()
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("在 App 中打印（证件照 / A3 等）")
-                                Spacer()
-                            }
-                        }
-                        .buttonStyle(SecondaryActionButtonStyle())
-                        .disabled(busy)
-
-                        if !stagedText.isEmpty {
-                            Text(stagedText)
-                                .font(.footnote)
-                                .foregroundColor(.green)
-                        }
                     } label: {
                         Label("更多设置", systemImage: "slider.horizontal.3")
                     }
@@ -149,6 +131,24 @@ struct SharePrintView: View {
                         }
                         .buttonStyle(SecondaryActionButtonStyle())
                         .disabled(busy)
+                    }
+
+                    Button {
+                        stageToApp()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("在 App 中打印（证件照 / A3 等）")
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(SecondaryActionButtonStyle())
+                    .disabled(busy)
+
+                    if !stagedText.isEmpty {
+                        Text(stagedText)
+                            .font(.footnote)
+                            .foregroundColor(.green)
                     }
 
                     if !progressText.isEmpty {
