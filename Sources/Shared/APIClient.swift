@@ -371,4 +371,28 @@ enum APIClient {
         }
         return list
     }
+
+    /// 下载记录对应的原始 PDF 到临时文件（不在内存里放大文件）
+    static func recordFileURL(_ cfg: ServerConfig, id: Int) async throws -> URL {
+        guard let u = url(cfg, "/api/print-records/\(id)/file") else { throw APIError.badURL }
+        try await ensureLogin(cfg)
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 300
+
+        var (tmp, resp) = try await URLSession.shared.download(for: authorized(req))
+        var code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            try await login(cfg)
+            (tmp, resp) = try await URLSession.shared.download(for: authorized(req))
+            code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        guard code == 200 else { throw APIError.server("下载失败（HTTP \(code)）") }
+
+        let name = resp.suggestedFilename ?? "record-\(id).pdf"
+        let dst = FileManager.default.temporaryDirectory
+            .appendingPathComponent("history_\(id)_\(name)")
+        try? FileManager.default.removeItem(at: dst)
+        try FileManager.default.moveItem(at: tmp, to: dst)
+        return dst
+    }
 }
