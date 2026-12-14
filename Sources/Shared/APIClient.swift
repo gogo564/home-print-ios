@@ -107,6 +107,18 @@ enum APIClient {
         return (data, code)
     }
 
+    /// 从文件上传（不把大文件读进内存），遇 401/403 重新登录后重试一次
+    static func sendUpload(_ request: URLRequest, file: URL, cfg: ServerConfig) async throws -> (Data, Int) {
+        var (data, resp) = try await URLSession.shared.upload(for: authorized(request), fromFile: file)
+        var code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if (code == 401 || code == 403), request.url?.path != "/api/login" {
+            try await login(cfg)
+            (data, resp) = try await URLSession.shared.upload(for: authorized(request), fromFile: file)
+            code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        return (data, code)
+    }
+
     // MARK: - 登录
 
     static func login(_ cfg: ServerConfig) async throws {
@@ -190,21 +202,17 @@ enum APIClient {
 
     static func print(_ cfg: ServerConfig, fileURL: URL, options: PrintOptions) async throws -> CWPrintResult {
         try await ensureLogin(cfg)
-        var data = try Data(contentsOf: fileURL)
-        var name = fileURL.lastPathComponent
-        let ext = fileURL.pathExtension
-        if ext.lowercased() != "pdf" {
-            data = try await convert(cfg, data: data, filename: name, ext: ext,
-                                     orientation: options.orientation, paper: options.paperSize)
-            name = (name as NSString).deletingPathExtension + ".pdf"
-        }
+        let (pdfURL, name) = try await preparePDFFile(cfg, fileURL: fileURL, options: options)
         if options.pageSet == "odd-reverse" {
-            data = try PageTools.oddReversedPDF(data)
+            let dst = FileManager.default.temporaryDirectory
+                .appendingPathComponent("duplex_oddrev_\(UUID().uuidString).pdf")
+            defer { try? FileManager.default.removeItem(at: dst) }
+            try PageTools.extract(pdfURL, to: dst, odd: true, descending: true)
             var serverOptions = options
             serverOptions.pageSet = "all"
-            return try await submitPrint(cfg, data: data, filename: name, options: serverOptions)
+            return try await submitPrintFile(cfg, fileURL: dst, filename: name, options: serverOptions)
         }
-        return try await submitPrint(cfg, data: data, filename: name, options: options)
+        return try await submitPrintFile(cfg, fileURL: pdfURL, filename: name, options: options)
     }
 
     static func printPDF(_ cfg: ServerConfig, data: Data, filename: String, options: PrintOptions) async throws -> CWPrintResult {
@@ -214,16 +222,24 @@ enum APIClient {
 
     /// 仅准备 PDF（需要时先转换），供手动双面等需要同一份文档多次提交的场景
     static func preparePDF(_ cfg: ServerConfig, fileURL: URL, options: PrintOptions) async throws -> (Data, String) {
+        let (url, name) = try await preparePDFFile(cfg, fileURL: fileURL, options: options)
+        return (try Data(contentsOf: url), name)
+    }
+
+    /// 准备成 PDF 文件（不读入内存）。返回的临时文件由调用方在使用后清理
+    static func preparePDFFile(_ cfg: ServerConfig, fileURL: URL, options: PrintOptions) async throws -> (URL, String) {
         try await ensureLogin(cfg)
-        var data = try Data(contentsOf: fileURL)
-        var name = fileURL.lastPathComponent
+        let name = fileURL.lastPathComponent
         let ext = fileURL.pathExtension
-        if ext.lowercased() != "pdf" {
-            data = try await convert(cfg, data: data, filename: name, ext: ext,
-                                     orientation: options.orientation, paper: options.paperSize)
-            name = (name as NSString).deletingPathExtension + ".pdf"
-        }
-        return (data, name)
+        guard ext.lowercased() != "pdf" else { return (fileURL, name) }
+        let src = try Data(contentsOf: fileURL)
+        let pdf = try await convert(cfg, data: src, filename: name, ext: ext,
+                                   orientation: options.orientation, paper: options.paperSize)
+        let pdfName = (name as NSString).deletingPathExtension + ".pdf"
+        let dst = FileManager.default.temporaryDirectory
+            .appendingPathComponent("conv_\(UUID().uuidString)_\(pdfName)")
+        try pdf.write(to: dst)
+        return (dst, pdfName)
     }
 
     static func convert(_ cfg: ServerConfig,
@@ -248,11 +264,7 @@ enum APIClient {
         return out
     }
 
-    private static func submitPrint(_ cfg: ServerConfig,
-                                    data: Data,
-                                    filename: String,
-                                    options: PrintOptions) async throws -> CWPrintResult {
-        guard let u = url(cfg, "/api/print") else { throw APIError.badURL }
+    private static func printFields(_ cfg: ServerConfig, options: PrintOptions) -> [(String, String)] {
         var fields: [(String, String)] = [
             ("printer", cfg.printerURI),
             ("copies", String(options.copies)),
@@ -267,6 +279,15 @@ enum APIClient {
         if !range.isEmpty { fields.append(("page_range", range)) }
         if options.pageSet != "all" { fields.append(("page_set", options.pageSet)) }
         if options.mirror { fields.append(("mirror", "true")) }
+        return fields
+    }
+
+    private static func submitPrint(_ cfg: ServerConfig,
+                                    data: Data,
+                                    filename: String,
+                                    options: PrintOptions) async throws -> CWPrintResult {
+        guard let u = url(cfg, "/api/print") else { throw APIError.badURL }
+        let fields = printFields(cfg, options: options)
 
         let boundary = "----CW" + UUID().uuidString
         var req = URLRequest(url: u)
@@ -279,6 +300,54 @@ enum APIClient {
                                  files: [("file", UploadFile(name: filename, mime: "application/pdf", data: data))])
 
         let (out, code) = try await send(req, cfg: cfg)
+        guard code == 200, let result = try? JSONDecoder().decode(CWPrintResult.self, from: out) else {
+            let text = String(data: out, encoding: .utf8) ?? ""
+            throw APIError.server("打印失败（HTTP \(code)）" + (text.isEmpty ? "" : "：\(text.prefix(120))"))
+        }
+        return result
+    }
+
+    /// 从文件提交打印：multipart 边写临时文件边上传，大文件不占内存（分享扩展不会因内存被杀）
+    static func submitPrintFile(_ cfg: ServerConfig,
+                                fileURL: URL,
+                                filename: String,
+                                options: PrintOptions) async throws -> CWPrintResult {
+        guard let u = url(cfg, "/api/print") else { throw APIError.badURL }
+        let fields = printFields(cfg, options: options)
+        let boundary = "----CW" + UUID().uuidString
+
+        let bodyURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("upload_\(UUID().uuidString).multipart")
+        FileManager.default.createFile(atPath: bodyURL.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
+
+        let outHandle = try FileHandle(forWritingTo: bodyURL)
+        var head = ""
+        for (k, v) in fields {
+            head += "--\(boundary)\r\n"
+            head += "Content-Disposition: form-data; name=\"\(k)\"\r\n\r\n"
+            head += v + "\r\n"
+        }
+        head += "--\(boundary)\r\n"
+        head += "Content-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n"
+        head += "Content-Type: application/pdf\r\n\r\n"
+        try outHandle.write(contentsOf: Data(head.utf8))
+
+        let inHandle = try FileHandle(forReadingFrom: fileURL)
+        while let chunk = try inHandle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try outHandle.write(contentsOf: chunk)
+        }
+        try? inHandle.close()
+        try outHandle.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+        try outHandle.close()
+
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 600
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (out, code) = try await sendUpload(req, file: bodyURL, cfg: cfg)
         guard code == 200, let result = try? JSONDecoder().decode(CWPrintResult.self, from: out) else {
             let text = String(data: out, encoding: .utf8) ?? ""
             throw APIError.server("打印失败（HTTP \(code)）" + (text.isEmpty ? "" : "：\(text.prefix(120))"))

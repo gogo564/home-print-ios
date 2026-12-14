@@ -39,7 +39,7 @@ struct PrintView: View {
     @State private var isError = false
 
     @State private var duplexAwaiting = false
-    @State private var duplexData: Data?
+    @State private var duplexFile: URL?
     @State private var duplexName = ""
 
     private var cfg: ServerConfig {
@@ -276,7 +276,8 @@ struct PrintView: View {
 
                 Button("取消剩余部分") {
                     duplexAwaiting = false
-                    duplexData = nil
+                    if let f = duplexFile { try? FileManager.default.removeItem(at: f) }
+                    duplexFile = nil
                     message = "已取消，未打印偶数页"
                     isError = false
                 }
@@ -479,14 +480,28 @@ struct PrintView: View {
         busy = true
         let opts = options
         Task { @MainActor in
+            var prepared: URL?
+            var converted = false
             do {
                 progressText = "正在准备文档…"
-                let (pdf, name) = try await APIClient.preparePDF(cfg, fileURL: file.url, options: opts)
+                let (pdfURL, name) = try await APIClient.preparePDFFile(cfg, fileURL: file.url, options: opts)
+                prepared = pdfURL
+                converted = pdfURL != file.url
+
+                progressText = "正在拆分奇偶页…"
+                let dir = FileManager.default.temporaryDirectory
+                let oddURL = dir.appendingPathComponent("duplex_odd_\(UUID().uuidString).pdf")
+                let evenURL = dir.appendingPathComponent("duplex_even_\(UUID().uuidString).pdf")
+                try PageTools.extract(pdfURL, to: oddURL, odd: true, descending: false)
+                try PageTools.extract(pdfURL, to: evenURL, odd: false, descending: true)
+
                 progressText = "正在打印奇数页（正序）…"
                 var firstPass = opts
-                firstPass.pageSet = "odd"
-                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: firstPass)
-                duplexData = pdf
+                firstPass.pageSet = "all"
+                _ = try await APIClient.submitPrintFile(cfg, fileURL: oddURL, filename: name, options: firstPass)
+                try? FileManager.default.removeItem(at: oddURL)
+
+                duplexFile = evenURL
                 duplexName = name
                 duplexAwaiting = true
                 progressText = ""
@@ -497,13 +512,14 @@ struct PrintView: View {
                 message = error.localizedDescription
                 isError = true
             }
+            if converted, let prepared { try? FileManager.default.removeItem(at: prepared) }
             busy = false
             loadInfo()
         }
     }
 
     private func continueDuplex() {
-        guard let pdf = duplexData else { return }
+        guard let evenURL = duplexFile else { return }
         let name = duplexName.isEmpty ? "duplex.pdf" : duplexName
         message = ""
         isError = false
@@ -513,10 +529,11 @@ struct PrintView: View {
             do {
                 progressText = "正在打印偶数页（倒序）…"
                 var secondPass = opts
-                secondPass.pageSet = "even-reverse"
-                _ = try await APIClient.printPDF(cfg, data: pdf, filename: name, options: secondPass)
+                secondPass.pageSet = "all"
+                _ = try await APIClient.submitPrintFile(cfg, fileURL: evenURL, filename: name, options: secondPass)
                 duplexAwaiting = false
-                duplexData = nil
+                duplexFile = nil
+                try? FileManager.default.removeItem(at: evenURL)
                 progressText = ""
                 message = "第二趟已提交：偶数页倒序。取纸后顶面就是第 1 页。"
                 isError = false
