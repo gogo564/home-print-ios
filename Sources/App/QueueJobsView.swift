@@ -11,6 +11,7 @@ struct QueueJobsView: View {
     @State private var message = ""
     @State private var loading = false
     @State private var cancelTarget: CUPSJob?
+    @State private var recentlyCanceled: [Int: Date] = [:]
 
     private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
@@ -44,7 +45,7 @@ struct QueueJobsView: View {
                 }
 
                 Section {
-                    Text("队列直接读取打印机服务，只在家里 WiFi 下可用；外网访问时无法查看和取消。")
+                    Text("队列直接读取打印机服务，只在家里 WiFi 下可用。打印机未开机时，任务会停在“打印中”并反复重试，取消后可能几秒才从队列消失。")
                         .font(.footnote)
                         .foregroundColor(.secondary)
                 }
@@ -56,12 +57,20 @@ struct QueueJobsView: View {
                     Button("关闭") { dismiss() }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        load()
+                    Menu {
+                        Button {
+                            load()
+                        } label: {
+                            Label("刷新", systemImage: "arrow.clockwise")
+                        }
+                        Button(role: .destructive) {
+                            cancelAllPending()
+                        } label: {
+                            Label("取消全部排队中", systemImage: "trash")
+                        }
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
+                        Label("更多", systemImage: "ellipsis.circle")
                     }
-                    .disabled(loading)
                 }
             }
             .refreshable { load() }
@@ -137,7 +146,9 @@ struct QueueJobsView: View {
         Task { @MainActor in
             do {
                 let list = try await IPPClient.jobs(conf)
-                jobs = list
+                let now = Date()
+                recentlyCanceled = recentlyCanceled.filter { now.timeIntervalSince($0.value) < 10 }
+                jobs = list.filter { recentlyCanceled[$0.id] == nil }
                 if !silent { message = "" }
             } catch {
                 if !silent { message = error.localizedDescription }
@@ -152,11 +163,41 @@ struct QueueJobsView: View {
         Task { @MainActor in
             do {
                 try await IPPClient.cancel(conf, jobId: job.id)
+                recentlyCanceled[job.id] = Date()
+                jobs.removeAll { $0.id == job.id }
                 message = "已取消：\(job.name)"
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
                 load(silent: true)
             } catch {
                 message = error.localizedDescription
             }
+        }
+    }
+
+    private func cancelAllPending() {
+        let conf = cfg
+        let pending = jobs.filter { $0.state == 3 || $0.state == 4 }
+        guard !pending.isEmpty else {
+            message = "没有排队中的任务"
+            return
+        }
+        message = ""
+        Task { @MainActor in
+            var failed = 0
+            for job in pending {
+                do {
+                    try await IPPClient.cancel(conf, jobId: job.id)
+                    recentlyCanceled[job.id] = Date()
+                    jobs.removeAll { $0.id == job.id }
+                } catch {
+                    failed += 1
+                }
+            }
+            message = failed == 0
+                ? "已取消 \(pending.count) 个排队任务"
+                : "已取消 \(pending.count - failed) 个，\(failed) 个失败"
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            load(silent: true)
         }
     }
 }

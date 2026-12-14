@@ -12,11 +12,13 @@ struct PrintView: View {
     private let startMode: String
     private let isRoot: Bool
     private let showModePicker: Bool
+    private let initialFiles: [URL]
 
-    init(startMode: String = "standard", isRoot: Bool = true, showModePicker: Bool = true) {
+    init(startMode: String = "standard", isRoot: Bool = true, showModePicker: Bool = true, initialFiles: [URL] = []) {
         self.startMode = startMode
         self.isRoot = isRoot
         self.showModePicker = showModePicker
+        self.initialFiles = initialFiles
         _mode = State(initialValue: startMode)
     }
 
@@ -41,6 +43,7 @@ struct PrintView: View {
     @State private var duplexAwaiting = false
     @State private var duplexFile: URL?
     @State private var duplexName = ""
+    @State private var didLoadInitial = false
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -125,6 +128,10 @@ struct PrintView: View {
                 }
             }
             .onAppear {
+                if !didLoadInitial {
+                    didLoadInitial = true
+                    if !initialFiles.isEmpty { appendFiles(initialFiles) }
+                }
                 consumeInbox()
                 guard cfg.isValid, !password.isEmpty else { return }
                 Task { @MainActor in

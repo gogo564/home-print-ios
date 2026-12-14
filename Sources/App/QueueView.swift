@@ -12,7 +12,7 @@ struct RecordsView: View {
     @State private var busyId: Int?
     @State private var sheet: RecordSheet?
     @State private var showPrint = false
-    @EnvironmentObject private var inbox: Inbox
+    @State private var handoff: [URL] = []
 
     private struct RecordSheet: Identifiable {
         let id: Int
@@ -52,15 +52,21 @@ struct RecordsView: View {
                 }
             }
             .onAppear { load() }
-            .background(
-                NavigationLink(
-                    destination: PrintView(startMode: "standard", isRoot: false, showModePicker: false),
-                    isActive: $showPrint
-                ) {
-                    EmptyView()
+            .fullScreenCover(isPresented: $showPrint) {
+                NavigationView {
+                    PrintView(
+                        startMode: "standard",
+                        isRoot: false,
+                        showModePicker: false,
+                        initialFiles: handoff
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .navigationBarLeading) {
+                            Button("关闭") { showPrint = false }
+                        }
+                    }
                 }
-                .hidden()
-            )
+            }
             .sheet(item: $sheet) { item in
                 NavigationView {
                     FilePreviewScreen(url: item.url)
@@ -75,7 +81,7 @@ struct RecordsView: View {
                                     let url = item.url
                                     sheet = nil
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                        inbox.add([url])
+                                        handoff = [url]
                                         showPrint = true
                                     }
                                 } label: {
