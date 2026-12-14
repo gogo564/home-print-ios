@@ -62,7 +62,7 @@ enum SharedInbox {
             purge(dir, prefixes: nil, before: cutoff)
         }
         purge(FileManager.default.temporaryDirectory,
-              prefixes: ["share_", "pending_", "pick_", "split_", "duplex_", "conv_", "upload_"],
+              prefixes: ["share_", "pending_", "pick_", "split_", "duplex_", "conv_", "upload_", "history_"],
               before: cutoff)
     }
 

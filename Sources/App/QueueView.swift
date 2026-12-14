@@ -11,6 +11,8 @@ struct RecordsView: View {
     @State private var loading = false
     @State private var busyId: Int?
     @State private var sheet: RecordSheet?
+    @State private var showPrint = false
+    @EnvironmentObject private var inbox: Inbox
 
     private struct RecordSheet: Identifiable {
         let id: Int
@@ -50,14 +52,35 @@ struct RecordsView: View {
                 }
             }
             .onAppear { load() }
+            .background(
+                NavigationLink(
+                    destination: PrintView(startMode: "standard", isRoot: false, showModePicker: false),
+                    isActive: $showPrint
+                ) {
+                    EmptyView()
+                }
+                .hidden()
+            )
             .sheet(item: $sheet) { item in
                 NavigationView {
                     FilePreviewScreen(url: item.url)
                         .navigationTitle(item.name)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement: .navigationBarTrailing) {
+                            ToolbarItem(placement: .navigationBarLeading) {
                                 Button("完成") { sheet = nil }
+                            }
+                            ToolbarItem(placement: .navigationBarTrailing) {
+                                Button {
+                                    let url = item.url
+                                    sheet = nil
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                        inbox.add([url])
+                                        showPrint = true
+                                    }
+                                } label: {
+                                    Label("打印", systemImage: "printer")
+                                }
                             }
                         }
                 }
@@ -99,21 +122,6 @@ struct RecordsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                reprint(r)
-            } label: {
-                Label("重打", systemImage: "printer.fill")
-            }
-            .tint(.indigo)
-
-            Button {
-                preview(r)
-            } label: {
-                Label("预览", systemImage: "eye")
-            }
-            .tint(.blue)
-        }
     }
 
     private func cfg() -> ServerConfig {
@@ -165,32 +173,6 @@ struct RecordsView: View {
             } catch {
                 busyId = nil
                 message = error.localizedDescription
-            }
-        }
-    }
-
-    private func reprint(_ r: CWRecord) {
-        let conf = cfg()
-        guard conf.isValid else {
-            message = "请先在设置里填写 1180 地址"
-            return
-        }
-        message = ""
-        busyId = r.id
-        var options = PrintOptions()
-        options.color = r.isColor ?? false
-        options.duplex = (r.isDuplex ?? false) ? "two-sided-long-edge" : "one-sided"
-        Task { @MainActor in
-            do {
-                let url = try await APIClient.recordFileURL(conf, id: r.id)
-                let result = try await APIClient.print(conf, fileURL: url, options: options)
-                try? FileManager.default.removeItem(at: url)
-                busyId = nil
-                let pages = result.pages.map { "，\($0) 页" } ?? ""
-                message = "已提交重打：\(r.filename)\(pages)"
-            } catch {
-                busyId = nil
-                message = "重打失败：\(error.localizedDescription)"
             }
         }
     }

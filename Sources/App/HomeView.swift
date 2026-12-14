@@ -12,6 +12,7 @@ struct HomeView: View {
     @EnvironmentObject private var inbox: Inbox
     @State private var info: PrinterInfo?
     @State private var showIncomingPrint = false
+    @State private var showQueue = false
 
     private var cfg: ServerConfig {
         ServerConfig(baseURL: server, username: username, password: password, printerURI: printerURI)
@@ -39,9 +40,20 @@ struct HomeView: View {
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color(.secondarySystemFill)))
                         }
-                        Text("队列 \(info?.queuedJobs ?? 0)")
+                        Button {
+                            showQueue = true
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text("队列 \(info?.queuedJobs ?? 0)")
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
                             .font(.caption)
                             .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .tapTarget()
                     }
                 } header: {
                     HStack {
@@ -98,6 +110,9 @@ struct HomeView: View {
             }
             .onChange(of: inbox.pending.count) { _ in
                 openIncomingIfNeeded()
+            }
+            .sheet(isPresented: $showQueue, onDismiss: { loadInfo() }) {
+                QueueJobsView()
             }
         }
     }
