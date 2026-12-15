@@ -11,8 +11,13 @@ struct RecordsView: View {
     @State private var loading = false
     @State private var busyId: Int?
     @State private var sheet: RecordSheet?
-    @State private var showPrint = false
-    @State private var handoff: [URL] = []
+    @State private var pendingPrintURL: URL?
+    @State private var printRequest: PrintRequest?
+
+    private struct PrintRequest: Identifiable {
+        let id = UUID()
+        let urls: [URL]
+    }
 
     private struct RecordSheet: Identifiable {
         let id: Int
@@ -52,22 +57,22 @@ struct RecordsView: View {
                 }
             }
             .onAppear { load() }
-            .fullScreenCover(isPresented: $showPrint) {
+            .fullScreenCover(item: $printRequest) { req in
                 NavigationView {
                     PrintView(
                         startMode: "standard",
                         isRoot: false,
                         showModePicker: false,
-                        initialFiles: handoff
+                        initialFiles: req.urls
                     )
                     .toolbar {
                         ToolbarItem(placement: .navigationBarLeading) {
-                            Button("关闭") { showPrint = false }
+                            Button("关闭") { printRequest = nil }
                         }
                     }
                 }
             }
-            .sheet(item: $sheet) { item in
+            .sheet(item: $sheet, onDismiss: openPendingPrintIfNeeded) { item in
                 NavigationView {
                     FilePreviewScreen(url: item.url)
                         .navigationTitle(item.name)
@@ -78,12 +83,9 @@ struct RecordsView: View {
                             }
                             ToolbarItem(placement: .navigationBarTrailing) {
                                 Button {
-                                    let url = item.url
+                                    // 先关预览，等 sheet 完全收起后再打开打印页，保证文件随本次请求一起传入
+                                    pendingPrintURL = item.url
                                     sheet = nil
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                                        handoff = [url]
-                                        showPrint = true
-                                    }
                                 } label: {
                                     Label("打印", systemImage: "printer")
                                 }
@@ -161,6 +163,13 @@ struct RecordsView: View {
             }
             loading = false
         }
+    }
+
+    /// 预览关闭后再打开打印页，避免 cover 复用到上一次的空内容
+    private func openPendingPrintIfNeeded() {
+        guard let url = pendingPrintURL else { return }
+        pendingPrintURL = nil
+        printRequest = PrintRequest(urls: [url])
     }
 
     private func preview(_ r: CWRecord) {
