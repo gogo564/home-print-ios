@@ -118,7 +118,7 @@ struct PrintView: View {
                 }
             }
             .sheet(isPresented: $showPhotoPicker) {
-                MultiPhotoPicker { images in
+                MultiPhotoPicker(limit: 10) { images in
                     appendImages(images)
                 }
             }
