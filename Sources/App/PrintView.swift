@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import PDFKit
 
@@ -34,6 +35,7 @@ struct PrintView: View {
 
     @State private var options = PrintOptions()
     @State private var showPicker = false
+    @State private var showPhotoPicker = false
     @State private var info: PrinterInfo?
     @State private var busy = false
     @State private var progressText = ""
@@ -115,6 +117,11 @@ struct PrintView: View {
                     appendFiles(urls)
                 }
             }
+            .sheet(isPresented: $showPhotoPicker) {
+                MultiPhotoPicker { images in
+                    appendImages(images)
+                }
+            }
             .sheet(item: $previewItem) { item in
                 NavigationView {
                     PreviewSheet(item: item)
@@ -171,6 +178,20 @@ struct PrintView: View {
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
                 .listRowBackground(Color.clear)
+
+                Button(action: { showPhotoPicker = true }) {
+                    Label("从相册选择照片", systemImage: "photo.on.rectangle.angled")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.accentColor.opacity(0.08))
+                        )
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 8, trailing: 14))
+                .listRowBackground(Color.clear)
             } else {
                 Button(action: { showPicker = true }) {
                     HStack(spacing: 10) {
@@ -188,6 +209,23 @@ struct PrintView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
+
+                Button(action: { showPhotoPicker = true }) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("从相册添加照片").font(.headline)
+                            Text("可多选，自动转 PDF 打印").font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 10, trailing: 14))
 
                 ForEach(files) { f in
                     Button {
@@ -371,6 +409,39 @@ struct PrintView: View {
         }
         message = ""
         isError = false
+    }
+
+    /// 相册图片：纠正方向后写成 JPEG 临时文件，再走统一的多文件追加流程
+    private func appendImages(_ images: [UIImage]) {
+        guard !images.isEmpty else { return }
+        var urls: [URL] = []
+        for (idx, image) in images.enumerated() {
+            let fixed = normalizedImage(image)
+            guard let data = fixed.jpegData(compressionQuality: 0.9) else { continue }
+            let name = "photo_\(Int(Date().timeIntervalSince1970))_\(idx).jpg"
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+            do {
+                try data.write(to: url, options: .atomic)
+                urls.append(url)
+            } catch {
+                continue
+            }
+        }
+        if urls.isEmpty {
+            message = "相册图片读取失败"
+            isError = true
+            return
+        }
+        appendFiles(urls)
+    }
+
+    private func normalizedImage(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
     }
 
     private func consumeInbox() {
