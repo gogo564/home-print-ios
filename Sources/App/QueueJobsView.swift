@@ -11,6 +11,7 @@ struct QueueJobsView: View {
     @State private var message = ""
     @State private var loading = false
     @State private var cancelTarget: CUPSJob?
+    @State private var showForceClear = false
     @State private var recentlyCanceled: [Int: Date] = [:]
 
     private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
@@ -68,6 +69,11 @@ struct QueueJobsView: View {
                         } label: {
                             Label("取消全部排队中", systemImage: "trash")
                         }
+                        Button(role: .destructive) {
+                            showForceClear = true
+                        } label: {
+                            Label("强制清除所有任务", systemImage: "xmark.octagon")
+                        }
                     } label: {
                         Label("更多", systemImage: "ellipsis.circle")
                     }
@@ -93,6 +99,12 @@ struct QueueJobsView: View {
                 Button("保持打印", role: .cancel) { cancelTarget = nil }
             } message: {
                 Text("这个任务正在打印，取消后可能还会再出几页。")
+            }
+            .confirmationDialog("强制清除所有任务？", isPresented: $showForceClear, titleVisibility: .visible) {
+                Button("全部取消", role: .destructive) { forceClearAll() }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("会取消排队中和正在打印的全部任务，打印机离线卡住时也能清掉。")
             }
         }
     }
@@ -172,6 +184,34 @@ struct QueueJobsView: View {
             } catch {
                 message = error.localizedDescription
             }
+        }
+    }
+
+    /// 强制清除：排队中、暂停、打印中、停止的任务全部取消
+    private func forceClearAll() {
+        let conf = cfg
+        let targets = jobs.filter { (3...6).contains($0.state) }
+        guard !targets.isEmpty else {
+            message = "当前没有可取消的任务"
+            return
+        }
+        message = ""
+        Task { @MainActor in
+            var failed = 0
+            for job in targets {
+                do {
+                    try await IPPClient.cancel(conf, jobId: job.id)
+                    recentlyCanceled[job.id] = Date()
+                    jobs.removeAll { $0.id == job.id }
+                } catch {
+                    failed += 1
+                }
+            }
+            message = failed == 0
+                ? "已清除 \(targets.count) 个任务"
+                : "已清除 \(targets.count - failed) 个，\(failed) 个失败"
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            load(silent: true)
         }
     }
 
