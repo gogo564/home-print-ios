@@ -36,6 +36,7 @@ struct PrintView: View {
     @State private var options = PrintOptions()
     @State private var showPicker = false
     @State private var showPhotoPicker = false
+    @State private var showSourceMenu = false
     @State private var info: PrinterInfo?
     @State private var busy = false
     @State private var progressText = ""
@@ -122,6 +123,11 @@ struct PrintView: View {
                     appendImages(images)
                 }
             }
+            .confirmationDialog("选择文件来源", isPresented: $showSourceMenu, titleVisibility: .visible) {
+                Button("从相册选择") { showPhotoPicker = true }
+                Button("从文件选择") { showPicker = true }
+                Button("取消", role: .cancel) {}
+            }
             .sheet(item: $previewItem) { item in
                 NavigationView {
                     PreviewSheet(item: item)
@@ -156,13 +162,13 @@ struct PrintView: View {
     private var filesSection: some View {
         Section(header: Text(mode == "invoice" ? "发票文件（可多选，自动合并）" : "文件")) {
             if files.isEmpty {
-                Button(action: { showPicker = true }) {
+                Button(action: { showSourceMenu = true }) {
                     VStack(spacing: 8) {
                         Image(systemName: "doc.badge.plus")
                             .font(.system(size: 32, weight: .light))
                         Text("选择文件")
                             .font(.title3.bold())
-                        Text("PDF / 图片 / Office，可多选")
+                        Text("文件或相册照片，可多选")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -178,22 +184,8 @@ struct PrintView: View {
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
                 .listRowBackground(Color.clear)
-
-                Button(action: { showPhotoPicker = true }) {
-                    Label("从相册选择照片", systemImage: "photo.on.rectangle.angled")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(Color.accentColor.opacity(0.08))
-                        )
-                }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 8, trailing: 14))
-                .listRowBackground(Color.clear)
             } else {
-                Button(action: { showPicker = true }) {
+                Button(action: { showSourceMenu = true }) {
                     HStack(spacing: 10) {
                         Image(systemName: "doc.badge.plus")
                             .font(.title3)
@@ -209,23 +201,6 @@ struct PrintView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowInsets(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14))
-
-                Button(action: { showPhotoPicker = true }) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("从相册添加照片").font(.headline)
-                            Text("可多选，自动转 PDF 打印").font(.caption).foregroundColor(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 10, trailing: 14))
 
                 ForEach(files) { f in
                     Button {
