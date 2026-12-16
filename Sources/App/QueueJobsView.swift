@@ -147,8 +147,9 @@ struct QueueJobsView: View {
             do {
                 let list = try await IPPClient.jobs(conf)
                 let now = Date()
-                recentlyCanceled = recentlyCanceled.filter { now.timeIntervalSince($0.value) < 10 }
-                jobs = list.filter { recentlyCanceled[$0.id] == nil }
+                recentlyCanceled = recentlyCanceled.filter { now.timeIntervalSince($0.value) < 60 }
+                // 只展示还在排队/打印/暂停/停止的任务，已取消和已完成的不再出现
+                jobs = list.filter { (3...6).contains($0.state) && recentlyCanceled[$0.id] == nil }
                 if !silent { message = "" }
             } catch {
                 if !silent { message = error.localizedDescription }

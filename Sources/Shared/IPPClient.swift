@@ -90,7 +90,7 @@ enum IPPClient {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 6
+        req.timeoutInterval = 10
         req.setValue("application/ipp", forHTTPHeaderField: "Content-Type")
         req.httpBody = Data(body)
         do {
@@ -133,13 +133,50 @@ enum IPPClient {
         var body: [UInt8] = [0x02, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01]
         body += commonAttrs(cfg)
         body += attr(0x21, "job-id", be32(jobId))
+        if !cfg.username.isEmpty {
+            body += attr(0x42, "requesting-user-name", Array(cfg.username.utf8))
+        }
         body += [0x03]
         let data = try await post(cfg, body: body)
         let bytes = [UInt8](data)
         let status = bytes.count >= 4 ? (Int(bytes[2]) << 8) | Int(bytes[3]) : -1
-        guard status == 0 else {
-            throw IPPError.status("取消失败（IPP 状态 \(status)）")
+        switch status {
+        case 0x0000:
+            return
+        case 0x0404:
+            // 任务已经被取消/已完成，视为取消成功
+            return
+        default:
+            let text = parseStatusMessage(data)
+            throw IPPError.status(text.isEmpty ? "取消失败（IPP 状态 \(status)）" : text)
         }
+    }
+
+    /// 读取 IPP 响应里的 status-message，方便定位失败原因
+    static func parseStatusMessage(_ data: Data) -> String {
+        let bytes = [UInt8](data)
+        var index = 8
+        while index < bytes.count {
+            let tag = bytes[index]
+            index += 1
+            if tag == 0x03 { break }
+            if tag < 0x10 { continue }
+            guard index + 1 < bytes.count else { break }
+            let nameLen = (Int(bytes[index]) << 8) | Int(bytes[index + 1])
+            index += 2
+            guard index + nameLen + 1 < bytes.count else { break }
+            let name = String(decoding: bytes[index..<(index + nameLen)], as: UTF8.self)
+            index += nameLen
+            let valueLen = (Int(bytes[index]) << 8) | Int(bytes[index + 1])
+            index += 2
+            guard index + valueLen <= bytes.count else { break }
+            let value = String(decoding: bytes[index..<(index + valueLen)], as: UTF8.self)
+            index += valueLen
+            if name == "status-message" || name == "detailed-status-message" {
+                return value.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return ""
     }
 
     // MARK: - 解析
