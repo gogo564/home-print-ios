@@ -1,5 +1,6 @@
 import Foundation
 import PDFKit
+import CoreGraphics
 
 enum PageTools {
 
@@ -45,6 +46,14 @@ enum PageTools {
         guard !indices.isEmpty else { throw APIError.server("文档没有可打印的页面") }
 
         let out = PDFDocument()
+        // 手动双面：总页数为奇数时，最后一页纸的背面是空白。
+        // 第一趟出纸后第一张纸对应最后一页，第二趟必须在最前面留一张空白，
+        // 否则整叠背面的奇偶配对会整体错位一页（1 背面空白、9 背面印 8）。
+        if !odd && descending && total % 2 == 1,
+           let box = doc.page(at: 0)?.bounds(for: .mediaBox),
+           let blank = blankPage(size: box.size) {
+            out.insert(blank, at: 0)
+        }
         for number in indices {
             if let p = doc.page(at: number - 1) {
                 out.insert(p, at: out.pageCount)
@@ -58,5 +67,17 @@ enum PageTools {
     /// 页面总数
     static func pageCount(_ url: URL) -> Int {
         PDFDocument(url: url)?.pageCount ?? 0
+    }
+
+    /// 生成一张指定尺寸的空白页
+    private static func blankPage(size: CGSize) -> PDFPage? {
+        let data = NSMutableData()
+        guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
+        var media = CGRect(origin: .zero, size: size)
+        guard let ctx = CGContext(consumer: consumer, mediaBox: &media, nil) else { return nil }
+        ctx.beginPDFPage(nil)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return PDFDocument(data: data as Data)?.page(at: 0)
     }
 }
