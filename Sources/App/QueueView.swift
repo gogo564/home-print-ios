@@ -25,6 +25,15 @@ struct RecordsView: View {
         let name: String
     }
 
+    /// 手动双面的两条记录合并成一行显示
+    private struct RecordGroup: Identifiable {
+        let id: Int
+        let first: CWRecord
+        let second: CWRecord?
+        var pages: Int { first.pages + (second?.pages ?? 0) }
+        var isPair: Bool { second != nil }
+    }
+
     var body: some View {
         NavigationView {
             List {
@@ -34,8 +43,8 @@ struct RecordsView: View {
                     } else if records.isEmpty {
                         Text("暂无记录").foregroundColor(.secondary)
                     } else {
-                        ForEach(records) { r in
-                            row(r)
+                        ForEach(groups) { g in
+                            row(g)
                         }
                     }
                 }
@@ -97,27 +106,27 @@ struct RecordsView: View {
     }
 
     @ViewBuilder
-    private func row(_ r: CWRecord) -> some View {
+    private func row(_ g: RecordGroup) -> some View {
         Button {
-            preview(r)
+            preview(g)
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(r.filename).lineLimit(1).foregroundColor(.primary)
+                    Text(displayName(g.first)).lineLimit(1).foregroundColor(.primary)
                     HStack(spacing: 6) {
-                        Text("\(r.pages) 页")
-                        Text(r.status)
-                        if r.isColor == true { Text("彩色") }
-                        if r.isDuplex == true { Text("双面") }
+                        Text(g.isPair ? "\(g.pages) 页（双面）" : "\(g.pages) 页")
+                        Text(g.first.status)
+                        if g.first.isColor == true { Text("彩色") }
+                        if g.isPair { Text("手动双面") }
                     }
                     .font(.caption)
                     .foregroundColor(.secondary)
-                    Text(displayTime(r.createdAt))
+                    Text(displayTime(g.first.createdAt))
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }
                 Spacer()
-                if busyId == r.id {
+                if busyId == g.id {
                     ProgressView()
                 } else {
                     Image(systemName: "doc.text.magnifyingglass")
@@ -137,14 +146,77 @@ struct RecordsView: View {
     }
 
     private func displayTime(_ iso: String) -> String {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        if let d = f.date(from: iso) {
+        if let d = parseTime(iso) {
             let out = DateFormatter()
             out.dateFormat = "MM-dd HH:mm"
             return out.string(from: d)
         }
         return iso.replacingOccurrences(of: "T", with: " ").replacingOccurrences(of: "Z", with: "")
+    }
+
+    private func parseTime(_ iso: String) -> Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: iso) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: iso)
+    }
+
+    /// 手动双面两趟的文件名带 .d1/.d2 标记，展示时去掉
+    private func displayName(_ r: CWRecord) -> String {
+        let n = r.filename
+        if n.hasSuffix(".d1") || n.hasSuffix(".d2") {
+            return String(n.dropLast(3))
+        }
+        return n
+    }
+
+    private func withinWindow(_ a: CWRecord, _ b: CWRecord) -> Bool {
+        if let da = parseTime(a.createdAt), let db = parseTime(b.createdAt) {
+            return abs(da.timeIntervalSince(db)) <= 300
+        }
+        return a.createdAt == b.createdAt
+    }
+
+    /// 新记录按 .d1/.d2 精确配对；旧记录没有标记时退化为
+    /// 「同名 + 页数互补（差 0~1）+ 5 分钟内」的推断
+    private func canPair(_ a: CWRecord, _ b: CWRecord) -> Bool {
+        guard (a.printerUri ?? "") == (b.printerUri ?? ""), a.pages > 0, b.pages > 0 else { return false }
+        let an = a.filename
+        let bn = b.filename
+        let marked = (an.hasSuffix(".d1") && bn.hasSuffix(".d2")) || (an.hasSuffix(".d2") && bn.hasSuffix(".d1"))
+        if marked {
+            return displayName(a) == displayName(b) && withinWindow(a, b)
+        }
+        guard an == bn, abs(a.pages - b.pages) <= 1 else { return false }
+        return withinWindow(a, b)
+    }
+
+    /// 只有时间上相邻的两条才可能是一次手动双面的两趟，避免同名重复打印时错配
+    private var groups: [RecordGroup] {
+        let ordered = records.sorted {
+            (parseTime($0.createdAt) ?? .distantPast) < (parseTime($1.createdAt) ?? .distantPast)
+        }
+        var out: [RecordGroup] = []
+        var i = 0
+        while i < ordered.count {
+            if i + 1 < ordered.count, canPair(ordered[i], ordered[i + 1]) {
+                out.append(RecordGroup(id: ordered[i].id, first: ordered[i], second: ordered[i + 1]))
+                i += 2
+            } else {
+                out.append(RecordGroup(id: ordered[i].id, first: ordered[i], second: nil))
+                i += 1
+            }
+        }
+        return Array(out.reversed())
+    }
+
+    /// 判断配对里哪条是奇数页文件
+    private func oddEven(_ g: RecordGroup) -> (odd: CWRecord, even: CWRecord)? {
+        guard let s = g.second else { return nil }
+        if g.first.filename.hasSuffix(".d2") { return (s, g.first) }
+        if g.first.filename.hasSuffix(".d1") { return (g.first, s) }
+        return g.first.pages >= s.pages ? (g.first, s) : (s, g.first)
     }
 
     private func load() {
@@ -172,19 +244,30 @@ struct RecordsView: View {
         printRequest = PrintRequest(urls: [url])
     }
 
-    private func preview(_ r: CWRecord) {
+    private func preview(_ g: RecordGroup) {
         let conf = cfg()
         guard conf.isValid else {
             message = "请先在设置里填写 1180 地址"
             return
         }
         message = ""
-        busyId = r.id
+        busyId = g.id
         Task { @MainActor in
             do {
-                let url = try await APIClient.recordFileURL(conf, id: r.id)
-                busyId = nil
-                sheet = RecordSheet(id: r.id, url: url, name: r.filename)
+                if let pair = oddEven(g) {
+                    // 两条记录分别只有奇/偶页，先还原成完整文档再预览、重打
+                    let oddURL = try await APIClient.recordFileURL(conf, id: pair.odd.id)
+                    let evenURL = try await APIClient.recordFileURL(conf, id: pair.even.id)
+                    let merged = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("restore_\(UUID().uuidString).pdf")
+                    try PageTools.mergeDuplexPair(odd: oddURL, even: evenURL, to: merged)
+                    busyId = nil
+                    sheet = RecordSheet(id: g.id, url: merged, name: displayName(g.first))
+                } else {
+                    let url = try await APIClient.recordFileURL(conf, id: g.first.id)
+                    busyId = nil
+                    sheet = RecordSheet(id: g.id, url: url, name: displayName(g.first))
+                }
             } catch {
                 busyId = nil
                 message = error.localizedDescription

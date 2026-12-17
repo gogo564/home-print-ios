@@ -64,6 +64,26 @@ enum PageTools {
         return out.pageCount
     }
 
+    /// 把「奇数页文件 + 偶数页文件（倒序）」还原成原始页序，供记录重打使用
+    static func mergeDuplexPair(odd: URL, even: URL, to dst: URL) throws {
+        guard let oddDoc = PDFDocument(url: odd), let evenDoc = PDFDocument(url: even) else {
+            throw APIError.server("PDF 解析失败")
+        }
+        let out = PDFDocument()
+        for i in 0..<oddDoc.pageCount {
+            if let p = oddDoc.page(at: i) {
+                out.insert(p, at: out.pageCount)
+            }
+            let j = evenDoc.pageCount - 1 - i
+            if j >= 0, let p = evenDoc.page(at: j) {
+                out.insert(p, at: out.pageCount)
+            }
+        }
+        guard out.pageCount > 0, out.write(to: dst) else {
+            throw APIError.server("PDF 生成失败")
+        }
+    }
+
     /// 页面总数
     static func pageCount(_ url: URL) -> Int {
         PDFDocument(url: url)?.pageCount ?? 0

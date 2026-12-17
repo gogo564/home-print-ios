@@ -551,7 +551,7 @@ struct PrintView: View {
                 progressText = "正在打印奇数页（正序）…"
                 var firstPass = opts
                 firstPass.pageSet = "all"
-                _ = try await APIClient.submitPrintFile(cfg, fileURL: oddURL, filename: name, options: firstPass)
+                _ = try await APIClient.submitPrintFile(cfg, fileURL: oddURL, filename: name + ".d1", options: firstPass)
                 try? FileManager.default.removeItem(at: oddURL)
 
                 duplexFile = evenURL
@@ -583,7 +583,7 @@ struct PrintView: View {
                 progressText = "正在打印偶数页（倒序）…"
                 var secondPass = opts
                 secondPass.pageSet = "all"
-                _ = try await APIClient.submitPrintFile(cfg, fileURL: evenURL, filename: name, options: secondPass)
+                _ = try await APIClient.submitPrintFile(cfg, fileURL: evenURL, filename: name + ".d2", options: secondPass)
                 duplexAwaiting = false
                 duplexFile = nil
                 try? FileManager.default.removeItem(at: evenURL)
